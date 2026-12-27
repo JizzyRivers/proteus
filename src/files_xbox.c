@@ -1,0 +1,106 @@
+/* SPDX-License-Identifier: BSD-2-Clause OR CC0-1.0 */
+
+#include "files.h"
+#include <stdio.h>
+#include <string.h>
+#include <windows.h>
+#include <xboxkrnl/xboxkrnl.h>
+
+static file made(HANDLE handle) { return handle == INVALID_HANDLE_VALUE ? 0 : handle; }
+
+file file_open(const char *path)
+{
+	return made(CreateFileA(path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING,
+		FILE_ATTRIBUTE_NORMAL, NULL));
+}
+
+file file_create(const char *path)
+{
+	return made(CreateFileA(path, GENERIC_READ | GENERIC_WRITE, 0, NULL, CREATE_ALWAYS,
+		FILE_ATTRIBUTE_NORMAL, NULL));
+}
+
+int file_read(file handle, void *data, uint32_t length)
+{
+	DWORD done = 0;
+
+	return !length || (ReadFile(handle, data, length, &done, NULL) && done == length);
+}
+
+int file_write(file handle, const void *data, uint32_t length)
+{
+	DWORD done = 0;
+
+	return WriteFile(handle, data, length, &done, NULL) && done == length;
+}
+
+uint32_t file_size(file handle)
+{
+	DWORD size = GetFileSize(handle, NULL);
+
+	return size == INVALID_FILE_SIZE ? 0 : size;
+}
+
+int file_close(file handle)
+{
+	IO_STATUS_BLOCK status;
+	/* starting a game restarts the console: it has to be on the drive by then.
+	(A file that was only read says no to this, and nobody asks) */
+	int flushed = NT_SUCCESS(NtFlushBuffersFile(handle, &status));
+
+	return CloseHandle(handle) && flushed;
+}
+
+int file_exists(const char *path)
+{
+	DWORD attributes = GetFileAttributesA(path);
+
+	return attributes != INVALID_FILE_ATTRIBUTES && !(attributes & FILE_ATTRIBUTE_DIRECTORY);
+}
+
+int file_delete(const char *path) { return DeleteFileA(path); }
+
+int file_move(const char *from, const char *to)
+{
+	if (file_exists(to) && !DeleteFileA(to))
+		return 0;
+	return MoveFileA(from, to);
+}
+
+int folder_next(void **state, const char *path, char *name, int size)
+{
+	WIN32_FIND_DATAA found;
+	char pattern[PATH_SIZE + 4];
+	BOOL more;
+
+	if (!*state)
+	{
+		HANDLE handle;
+
+		snprintf(pattern, sizeof(pattern), "%s\\*", path);
+		handle = FindFirstFileA(pattern, &found);
+		if (handle == INVALID_HANDLE_VALUE)
+			return 0;
+		*state = handle;
+		more = TRUE;
+	}
+	else
+		more = FindNextFileA(*state, &found);
+	for (; more; more = FindNextFileA(*state, &found))
+	{
+		if (found.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY && found.cFileName[0] != '.')
+		{
+			snprintf(name, size, "%s", found.cFileName);
+			return 1;
+		}
+	}
+	folder_stop(state);
+	return 0;
+}
+
+void folder_stop(void **state)
+{
+	if (*state)
+		FindClose(*state);
+	*state = 0;
+}

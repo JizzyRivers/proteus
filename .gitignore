@@ -1,0 +1,6 @@
+out/
+bin/
+*.obj
+*.d
+*.rcp
+__pycache__/

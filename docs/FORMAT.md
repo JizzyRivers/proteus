@@ -1,0 +1,57 @@
+# adding a recomp
+
+one folder each, next to the launchers `default.xbe`:
+
+```
+recomps/tsfp/recomp.ini
+recomps/tsfp/us.rcp
+```
+
+## recomp.ini
+
+```
+name = TimeSplitters Future Perfect
+play = Online co-op
+version = 0.4
+file = online.xbe
+patch = us.rcp
+patch = eu.rcp
+```
+
+| key | what |
+|---|---|
+| `name` | the game, 30 letters fit on the screen |
+| `play` | what ur version is called, shows up as "PLAY Online co-op". 22 letters fit |
+| `version` | just shown |
+| `file` | the xbe it makes next to `default.xbe`. letters, numbers, `. _ -`, ends in `.xbe`, 38 max. never `default.xbe`. **pick a name the game doesnt already use, it gets overwritten** |
+| `patch` | one per retail version of the game, up to 8 |
+
+`;` or `#` starts a comment. if any patch in the folder is broken the whole recomp is left out
+
+## what ur xbe has to do
+
+- find its files on `D:`. thats the game folder, same as retail
+- saves: with the same title id as retail u share its saves, so dont change the save format. or use ur own title id n u get ur own saves
+
+## the .rcp file
+
+`tools/make_patch.py` writes it, this is for the curious. all numbers are 32 bit little endian
+
+| at | what |
+|---|---|
+| 0 | `RCP1` |
+| 4 | size of the retail xbe |
+| 8 | sha-256 of it, with the masked bytes as zeros (32 bytes) |
+| 40 | size of the custom xbe |
+| 44 | sha-256 of it (32 bytes) |
+| 76 | title id of the retail game |
+| 80 | how many masks, 8 max |
+| 84 | how many edits |
+| 88 | the masks: offset, length |
+| then | the edits: offset, length, the bytes |
+
+- masks are the bits ripping tools change (signature, media flags, region). they dont count for "is this the right game", n the patch always brings its own bytes for them, so the result is the same for everybody
+- to build: the retail file, cut or filled with zeros to the custom size, then the edits on top. edits are in order n never overlap
+- the launcher checks the retail hash, the result hash, then reads the finished file back off the drive n checks it again. only then does it get its real name
+
+a patch has whatever u changed or added in it, so if thats game code, its still game code. ur call where u put it, it doesnt go in this repo
