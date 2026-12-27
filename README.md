@@ -4,7 +4,7 @@ one app for ur og xbox that plays recomps n custom versions of games u already o
 
 no game files in here n none get downloaded. u need ur own copy of the game, ripped to the hard drive
 
-**heads up: brand new.** the patching part is tested to death on a pc, the app itself hasnt been on a real xbox yet
+**heads up: brand new.** works in xemu with a real game, hasnt been on a real xbox yet
 
 ## how it works
 
