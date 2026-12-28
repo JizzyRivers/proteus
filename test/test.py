@@ -700,11 +700,13 @@ class Launcher(unittest.TestCase):
         got = self.root / 'got.tmp'
         got.write_bytes(b'new')
         self.write_tree(self.folder, {'System': {'default.ini': b'old', 'more': {}}, 'a.bin': b'1'})
-        self.assertEqual(self.extras(got, 'Default.ini', 0), ['got 1 zip 0 left out 0', '- Default.ini 3', 'at 1 /System|more/ default.ini ', 'put 0'])
+        self.assertEqual(self.extras(got, 'Default.ini', -2), ['got 1 zip 0 left out 0', '- Default.ini 3', 'at 1 /System|more/ default.ini '])
+        # (with the same letters: linux takes Default.ini for another file, an xbox does not)
+        self.assertEqual(self.extras(got, 'default.ini', 0)[-1], 'put 0')
         files = {name.lower(): data for name, data in self.tree(self.folder / 'System').items()}
         self.assertEqual(files, {'default.ini': b'new', 'default.ini.old': b'old', 'more': {}})
         got.write_bytes(b'newer')                               # .old stays what the game came with
-        self.extras(got, 'Default.ini', 0)
+        self.extras(got, 'default.ini', 0)
         files = {name.lower(): data for name, data in self.tree(self.folder / 'System').items()}
         self.assertEqual(files, {'default.ini': b'newer', 'default.ini.old': b'old', 'more': {}})
         self.assertEqual(self.extras(got, 'hd.ini', 0, 'System', 'more', '..', '..')[2], 'at 1 |System/ a.bin default.xbe ')
