@@ -1026,7 +1026,7 @@ static int build_inside(const recomp *list, const recomp_install *install, progr
 		return RECOMP_CANT_WRITE;
 	if (!patch->whole && game.size != patch->game_size)
 		error = RECOMP_WRONG_GAME;
-	else if (!image_grow(&disc, list[install->recomp].file, patch->result_size))
+	else if (!image_grow(&disc, list[install->recomp].file, patch->result_size, patch->files))
 		error = RECOMP_CANT_WRITE;
 	if (!error)
 		error = patch->whole ? copy_whole(patch, &result, progress)
@@ -1043,7 +1043,7 @@ static int build_inside(const recomp *list, const recomp_install *install, progr
 	if (good)
 	{
 		good = disc.grown && game.size == patch->result_size && hash_source(&game, 0, digest, progress, "checking it")
-			&& !memcmp(digest, patch->result_hash, 32);
+			&& !memcmp(digest, patch->result_hash, 32) && (!patch->files || image_has(&disc, patch->files));
 		image_close(&disc);
 	}
 	if (good && !install->on)
@@ -1080,7 +1080,8 @@ static int remove_inside(const recomp *list, const recomp_install *install)
 
 	if (!open_inside(&game, install->folder, install->image, 0, 1))
 		return 0;
-	good = same_word(image_grown_name(&disc), list[install->recomp].file) && image_shrink(&disc);
+	/* (or what a power cut has left) */
+	good = (disc.left_over || same_word(image_grown_name(&disc), list[install->recomp].file)) && image_shrink(&disc);
 	image_close(&disc);
 	return good;
 }

@@ -15,8 +15,8 @@ game's folder or image, and the player's own one stays what it is. */
 
 enum
 {
-	PATCH_FILES = 1200, PATCH_GAMES = 1024, PATCH_ROWS = 24,
-	PATCH_NAME = 48, PATCH_AUTHOR = 28, PATCH_ABOUT = 100
+	PATCH_FILES = 1200, PATCH_GAMES = 1024, PATCH_ROWS = 48,
+	PATCH_NAME = 48, PATCH_AUTHOR = 28, PATCH_ABOUT = 100, PATCH_LINK = 400
 };
 
 typedef struct
@@ -24,6 +24,7 @@ typedef struct
 	uint32_t title;
 	char name[PATCH_NAME], folder[PATH_SIZE], image[64];
 	int on;		/* there are patches in it */
+	int update;	/* a title update in TDATA: the game starts it, not the dashboard */
 } patch_game;
 
 /* a switch: a whole patch, or with parent >= 0 a part of that row's patch that
@@ -35,15 +36,19 @@ typedef struct
 	int heavy;		/* 720p, or it says something about 128 MB */
 	int more;		/* its maker says it needs other files too */
 	char label[PATCH_NAME], author[PATCH_AUTHOR], about[PATCH_ABOUT];
+	int out;				/* does not fit: about says what it is for */
+	char link[PATCH_LINK];	/* a file it needs that can be fetched, "" if there is none */
 } patch_row;
 
 typedef struct
 {
 	patch_row row[PATCH_ROWS];
-	int rows;
+	int rows, fit;			/* the ones that fit come first */
 	int other, unsure;		/* left out: for another version or another xbe of the game; no way to tell */
 	int changed;			/* the switches are not what is in the game now */
 	uint32_t crc;			/* of the player's own xbe: what a .jmp calls the version */
+	char mine[64];			/* the version of it, in words */
+	int extras;				/* there are files that go in its image with the patches */
 	recomp custom;
 	recomp_install install;
 } patch_sheet;
@@ -66,5 +71,9 @@ int patches_open(const patch_game *game, patch_sheet *sheet, progress_call progr
 was. why is for the player when two of them do not go together */
 enum { PATCHES_CLASH = 100 };
 int patches_apply(patch_sheet *sheet, char *why, int size, progress_call progress);
+
+/* Files next to an image, in a folder with this name: with the patches they go in
+the image, in the same places. A normal game's go in its folder right away */
+#define PATCH_FILES_FOLDER "proteus-files"
 
 #endif

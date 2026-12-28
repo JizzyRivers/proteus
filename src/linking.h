@@ -31,6 +31,11 @@ void linking_get(linking_state *state);
 void linking_ask_newest(void);
 /* 1 and what it answered, once: for newest_find */
 int linking_newest(char *answer, int size);
+/* gets a file, in the same thread. 0 if that is busy with something else,
+-1 without a cable */
+int linking_fetch(const char *link, const char *path);
+/* 1 while it is busy, and how far it is. 0: done, words say what went wrong or are "" */
+int linking_fetching(int *percent, char *words, int size);
 /* before another xbe is started: the network card has to stop writing to memory */
 void linking_shut_down(void);
 

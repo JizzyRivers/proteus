@@ -35,7 +35,7 @@ rips with a changed region, media flag or signature still work. if the xbe was m
 
 ## patches
 
-720p, widescreen, 480p n more, made by other people for 400-something games. get [jays magic patches](https://github.com/JayYardley/Xbox-Magic-Patches-by-Jay) as a zip, put the zip in the `patches` folder, press the **black** button n flip em on or off per game. only the ones that fit ur version show up, works in a `.cci` too, n all off puts the game back how it was. rocky5s `.pf` ones work too. none come with it, [docs/PATCHES.md](docs/PATCHES.md) has the rest
+720p, widescreen, 480p n more, made by other people for 400-something games. get [jays magic patches](https://github.com/JayYardley/Xbox-Magic-Patches-by-Jay) as a zip, put the zip in the `patches` folder, press the **black** button n flip em on or off per game. only the ones that fit ur version show up, works in a `.cci` too, n all off puts the game back how it was. if a patch needs a config file it can get that too, https n all, n u pick where it goes. rocky5s `.pf` ones work too. none come with it, [docs/PATCHES.md](docs/PATCHES.md) has the rest
 
 ## ur account
 
@@ -74,6 +74,6 @@ put that n a small `recomp.ini` in `recomps/yourgame/`, done. [docs/FORMAT.md](d
 - games still on a disc, they gotta be on the hard drive
 - patches arent signed yet, so only get the launcher from somewhere u trust
 
-the `.cci` format is from team resurgents [libCCI](https://github.com/Team-Resurgent/libCCI) docs, big thanks for writing that down
+the `.cci` format is from team resurgents [libCCI](https://github.com/Team-Resurgent/libCCI) docs, big thanks for writing that down. https is [BearSSL](https://www.bearssl.org) by thomas pornin, MIT, in `src/bearssl`
 
 BSD-2-Clause or CC0, take ur pick. the letters are from [Archivo](https://github.com/Omnibus-Type/Archivo) n [Rakkas](https://github.com/zeynepakay/Rakkas), those are SIL OFL, see `fonts/`

@@ -176,6 +176,34 @@ int main(int count, char **words)
 		shot(&v, "patches_clash", 1000);
 		v.outcome = NOTHING, sheet.rows = 0, sheet.other = 2;
 		shot(&v, "patches_other", 1000);
+		sheet.rows = 5, sheet.fit = 3, v.row = 3, v.screen = PATCHES, sheet.changed = 0;
+		for (i = 3; i < 5; i++)
+			sheet.row[i].out = 1, sheet.row[i].on = 0;
+		snprintf(sheet.row[3].about, PATCH_ABOUT, "for A5B0B715, NTSC, JAPAN, PAL");
+		snprintf(sheet.mine, sizeof(sheet.mine), "urs is 302E6C4F, v3, all regions");
+		shot(&v, "patches_version", 1000);
+		v.row = 1, sheet.changed = 1;
+		snprintf(sheet.row[1].link, PATCH_LINK, "http://x/hd_config.ini");
+		shot(&v, "patches_file", 1000);
+		{
+			static extras_got got;
+			static places at;
+
+			v.got = &got, v.places = &at, got.count = 9, v.row = 2;
+			for (i = 0; i < 9; i++)
+				snprintf(got.file[i].name, GOT_NAME, "HellMod\\%d FOV\\autoexec.cfg", 90 + i), got.file[i].size = 214 + 90000 * i;
+			v.screen = PICK;
+			shot(&v, "patches_pick", 1000);
+			strcpy(v.getting, "Default.ini");
+			strcpy(at.path, "System");
+			at.inside = 1, at.rows = 6;
+			for (i = 0; i < 6; i++)
+				snprintf(at.row[i].name, PLACE_NAME, i < 3 ? "Folder %d" : "Default%d.ini", i), at.row[i].folder = i < 3;
+			v.screen = BROWSE;
+			shot(&v, "patches_browse", 1000);
+			v.row = 0;
+		}
+		sheet.changed = 0;
 		v.screen = WORKING, v.unpacking = 0, v.percent = 40, v.what = "building the custom version";
 		shot(&v, "patches_work", 1000);
 	}

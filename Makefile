@@ -3,11 +3,13 @@ XBE_TITLE = Proteus
 GEN_XISO = $(XBE_TITLE).iso
 SRCS = $(CURDIR)/src/main.c $(CURDIR)/src/recomp.c $(CURDIR)/src/image.c $(CURDIR)/src/sha256.c $(CURDIR)/src/files_xbox.c \
 	$(CURDIR)/src/screens.c $(CURDIR)/src/proteus.c $(CURDIR)/src/draw.c $(CURDIR)/src/tune.c $(CURDIR)/src/sound_xbox.c \
-	$(CURDIR)/src/linking.c $(CURDIR)/src/newest.c $(CURDIR)/src/patches.c $(CURDIR)/src/unzip.c $(CURDIR)/src/online/link.c $(CURDIR)/src/online/monocypher/monocypher.c
+	$(CURDIR)/src/linking.c $(CURDIR)/src/newest.c $(CURDIR)/src/patches.c $(CURDIR)/src/unzip.c $(CURDIR)/src/extras.c $(CURDIR)/src/fetch.c $(CURDIR)/src/secure.c $(wildcard $(CURDIR)/src/bearssl/src/*/*.c) $(CURDIR)/src/online/link.c $(CURDIR)/src/online/monocypher/monocypher.c
 NXDK_SDL = y
 NXDK_NET = y
 CFLAGS += -O2 -Wall
 NXDK_CFLAGS += -I$(CURDIR)/src
+
+$(CURDIR)/src/bearssl/%.obj: NXDK_CFLAGS += -I$(CURDIR)/src/bearssl/src -I$(CURDIR)/src/bearssl/inc -Wno-everything
 
 include $(NXDK_DIR)/Makefile
 

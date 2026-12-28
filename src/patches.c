@@ -27,6 +27,8 @@ typedef struct
 	unzip_entry where;		/* at = 0 and size = 0: a loose file */
 	uint16_t from;			/* which container */
 	uint8_t is_pf, bad;
+	uint32_t disc;			/* the version its maker says it is for, 0 if they do not */
+	char region[24];
 	char name[PATCH_NAME], kind[24], author[PATCH_AUTHOR];
 	uint32_t key;			/* of its file's name, for the note */
 } patch_file;
@@ -175,11 +177,17 @@ static int read_head(patch_file *to, const char *name, char *text)
 		if ((value = value_of(line, &size, "author", to->is_pf ? ':' : '=')))
 			copy(to->author, sizeof(to->author), value, size);
 		size = length;
+		if ((value = value_of(line, &size, "region", to->is_pf ? ':' : '=')))
+			copy(to->region, sizeof(to->region), value, size);
+		size = length;
 		if (to->is_pf && (value = value_of(line, &size, "type", ':')))
 			copy(to->kind, sizeof(to->kind), value, size);
 	}
 	/* (some say which version of a title it is for: 00000001 is not a title) */
 	for (i = j = 0; i < TITLES; i++)
+		if (!to->disc && !(to->title[i] >> 24))
+			to->disc = to->title[i];
+	for (i = 0; i < TITLES; i++)
 		if (to->title[i] >> 24)
 			to->title[j++] = to->title[i];
 	titles = j;
@@ -334,6 +342,12 @@ static void name_of(char *to, const char *folder, const char *other)
 	for (at = folder; *at; at++)
 		if (*at == '\\' || *at == '/' || *at == ':')
 			name = at + 1;
+	/* E:\\TDATA\\4d530064\\$u is an update of a game */
+	if (name[0] == '$')
+	{
+		snprintf(to, PATCH_NAME, "%.38s update", other);
+		return;
+	}
 	end = strstr(name, " (");
 	copy(to, PATCH_NAME, *name && end != name ? name : other, *name && end ? (int)(end - name) : -1);
 	if (!to[0])
@@ -357,6 +371,7 @@ static int add_game(patch_game *games, int found, int size, uint32_t title, cons
 	name_of(games[found].name, folder, one->name);
 	strcpy(games[found].folder, folder);
 	strcpy(games[found].image, image_file);
+	games[found].update = strstr(folder, SLASH "$") != 0;
 	see_note(&games[found]);
 	return found + 1;
 }
@@ -385,7 +400,8 @@ static int find_games(const char *folder, int depth, patch_game *games, int foun
 		return found;
 	while (found < size && folder_next(&state, folder, 0, name, sizeof(name)))
 	{
-		if (same_letters(name, "TDATA", 6) || same_letters(name, "UDATA", 6) || same_letters(name, "CACHE", 6))
+		/* (saves, and what games put down for a while. In TDATA are updates of games too) */
+		if (!name[5] && (same_letters(name, "UDATA", 5) || same_letters(name, "CACHE", 5)))
 			continue;
 		if (progress && progress(-1, name))
 			break;
@@ -417,7 +433,20 @@ static int by_name(const void *one, const void *two)
 	}
 }
 
-void patches_sort(patch_game *games, int found) { qsort(games, found, sizeof(*games), by_name); }
+void patches_sort(patch_game *games, int found)
+{
+	int i, j;
+
+	/* an update is called what its game is called */
+	for (i = 0; i < found; i++)
+		for (j = 0; games[i].update && j < found; j++)
+			if (!games[j].update && games[j].title == games[i].title)
+			{
+				snprintf(games[i].name, sizeof(games[i].name), "%.38s update", games[j].name);
+				break;
+			}
+	qsort(games, found, sizeof(*games), by_name);
+}
 
 /* the list is good as long as the patches are for the same games */
 static uint32_t titles_key(void)
@@ -479,6 +508,7 @@ int patches_recall(patch_game *games, int size, const char *path)
 			continue;
 		*image_file = 0;
 		/* gone, or put somewhere else */
+		where[0] = 0;
 		if (snprintf(where, sizeof(where), "%s%s%s", folder + 1, SLASH, image_file[1] ? image_file + 1 : "default.xbe")
 			< PATH_SIZE && file_exists(where))
 			found = add_game(games, found, size, title, folder + 1, image_file + 1);
@@ -506,6 +536,7 @@ typedef struct
 	record *all;
 	int count, room, crcs, bad;
 	int elsewhere, more, memory;	/* what its notes say: for another xbe, needs other files too, 128 MB */
+	char target[32], link[PATCH_LINK];
 	uint32_t crc[CRCS];
 	char about[PATCH_ABOUT];
 } patch;
@@ -578,6 +609,32 @@ static int read_number(const char *from, int length, int base, uint32_t *to)
 
 /* the notes are for people, and some have html in them. What they say about files
 matters: a game can have more xbes than default.xbe, and that is the one patched here */
+static int link_letter(char one) { return one > ' ' && !strchr("<>\"'", one); }
+
+/* the first file there that can be fetched: an https page or a video cannot */
+static void read_link(patch *to, const char *from, int length)
+{
+	int i, size;
+
+	for (i = 0; i + 8 < length; i++)
+	{
+		if (!same_letters(from + i, "http://", 7) && !same_letters(from + i, "https://", 8))
+			continue;
+		for (size = 0; i + size < length && link_letter(from[i + size]); size++)
+			;
+		while (size && (from[i + size - 1] == '.' || from[i + size - 1] == ','))
+			size--;
+		if (size < PATCH_LINK)
+		{
+			copy(to->link, sizeof(to->link), from + i, size);
+			if (ends_with(to->link, ".ini") || ends_with(to->link, ".cfg") || ends_with(to->link, ".zip"))
+				return;
+		}
+		to->link[0] = 0;
+		i += size;
+	}
+}
+
 static void read_notes(patch *to, const char *from, int length)
 {
 	char plain[1024], small[1024];
@@ -608,8 +665,10 @@ static void read_notes(patch *to, const char *from, int length)
 	{
 		for (name = at; name > small && name[-1] != ' ' && name[-1] != '(' && name[-1] != '\\'; name--)
 			;
-		others += name < at && (at - name != 7 || memcmp(name, "default", 7));
+		if (name < at && (at - name != 7 || memcmp(name, "default", 7)) && !others++)
+			copy(to->target, sizeof(to->target), name, (int)(at - name) + 4);
 	}
+	read_link(to, from, length);
 	to->elsewhere = strstr(small, "not default.xbe") || strstr(small, "not patch default.xbe") || (others && !ours);
 	to->more = others || strstr(small, "download") || strstr(small, "config file");
 	to->memory = strstr(small, "128") != 0;
@@ -1013,7 +1072,7 @@ static int note_path(const patch_sheet *sheet, char *path)
 }
 
 /* turns the switches the note names on, and says what the xbe of then was */
-static int read_note(patch_sheet *sheet)
+static int read_note(patch_sheet *sheet, uint32_t *files_then)
 {
 	char path[PATH_SIZE], text[4096], *at = text, *line, *bar;
 	uint32_t size, key, hash[8];
@@ -1034,6 +1093,7 @@ static int read_note(patch_sheet *sheet)
 		|| eights(line + 9, length - 9, 0, hash, 8) != 8)
 		return 0;
 	sheet->custom.patch[0].result_size = size;
+	eights(line + 80, length - 80, 0, files_then, 1);
 	for (i = 0; i < 32; i++)
 		sheet->custom.patch[0].result_hash[i] = (uint8_t)(hash[i / 4] >> (24 - i % 4 * 8));
 	while ((line = next_line(&at, &length)) && length)
@@ -1041,7 +1101,7 @@ static int read_note(patch_sheet *sheet)
 		line[length] = 0;
 		if (!(bar = strchr(line, '|')) || eights(line, 8, 0, &key, 1) != 1)
 			break;
-		for (i = found = 0; i < sheet->rows; i++)
+		for (i = found = 0; i < sheet->fit; i++)
 			if (files[sheet->row[i].file].key == key && (bar[1] ? sheet->row[i].parent >= 0
 				&& !strcmp(sheet->row[i].label, bar + 1) : sheet->row[i].parent < 0))
 				sheet->row[i].on = found = 1;
@@ -1050,7 +1110,7 @@ static int read_note(patch_sheet *sheet)
 	return all;
 }
 
-static int write_note(const patch_sheet *sheet)
+static int write_note(const patch_sheet *sheet, uint32_t files_now)
 {
 	char path[PATH_SIZE], text[4096];
 	const recomp_patch *made = &sheet->custom.patch[0];
@@ -1060,7 +1120,7 @@ static int write_note(const patch_sheet *sheet)
 	length = snprintf(text, sizeof(text), "%08X", (unsigned)made->result_size);
 	for (i = 0; i < 32; i++)
 		length += snprintf(text + length, sizeof(text) - length, "%s%02X", i % 4 ? "" : " ", made->result_hash[i]);
-	length += snprintf(text + length, sizeof(text) - length, "\n");
+	length += snprintf(text + length, sizeof(text) - length, " %08X\n", (unsigned)files_now);
 	for (i = 0; i < sheet->rows && length < (int)sizeof(text); i++)
 		if (sheet->row[i].on && (sheet->row[i].parent < 0 || sheet->row[sheet->row[i].parent].on))
 			length += snprintf(text + length, sizeof(text) - length, "%08X|%s\n",
@@ -1072,6 +1132,53 @@ static int write_note(const patch_sheet *sheet)
 		return 0;
 	good = file_write(note, text, length);
 	return file_close(note) && good;
+}
+
+/* says which files there are and roughly what is in them, 0 for none */
+static uint32_t files_key(const char *path, int depth)
+{
+	char *name = malloc(PATH_SIZE), *inside = malloc(PATH_SIZE);
+	uint8_t head[256];
+	uint32_t key = 0, size, i, one;
+	void *state = 0;
+	file from;
+	int kind;
+
+	for (kind = 0; name && inside && depth && kind < 2; kind++)
+		while (folder_next(&state, path, kind, name, PATH_SIZE))
+		{
+			if (snprintf(inside, PATH_SIZE, "%s%s%s", path, SLASH, name) >= PATH_SIZE)
+				continue;
+			one = key_of(name);
+			if (!kind)
+				one = one * 31 + files_key(inside, depth - 1);
+			else if ((from = file_open(inside)))
+			{
+				size = file_size(from);
+				one = one * 31 + size;
+				size = size < sizeof(head) ? size : sizeof(head);
+				if (file_read(from, head, size))
+					for (i = 0; i < size; i++)
+						one = (one ^ head[i]) * 16777619u;
+				file_close(from);
+			}
+			/* (in whatever order they come) */
+			key += (one ^ one >> 15) * 2654435761u | 1;
+		}
+	free(name);
+	free(inside);
+	return key;
+}
+
+/* the files that go in an image: path, or 0 if there are none */
+static const char *extra_files(const patch_sheet *sheet, char *path, uint32_t *key)
+{
+	*key = 0;
+	if (!sheet->install.image[0]
+		|| snprintf(path, PATH_SIZE, "%s%s" PATCH_FILES_FOLDER, sheet->install.folder, SLASH) >= PATH_SIZE)
+		return 0;
+	*key = files_key(path, 8);
+	return *key ? path : 0;
 }
 
 /* the player's own xbe, with room behind it */
@@ -1125,11 +1232,15 @@ static void add_rows(patch_sheet *sheet, int which, const patch *from, int fits)
 	}
 	row->heavy = strstr(one->kind, "720") || from->memory;
 	row->more = from->more;
+	strcpy(row->link, from->link);
 	for (i = 0; i < from->count; i++)
 	{
 		if (!from->all[i].off || sheet->rows == PATCH_ROWS)
 			continue;
 		copy(label, sizeof(label), from->all[i].label, from->all[i].label_length);
+		/* (some have a web page there) */
+		if (strstr(label, "http"))
+			continue;
 		for (j = parent + 1; j < sheet->rows && strcmp(sheet->row[j].label, label); j++)
 			;
 		if (j < sheet->rows || small++ == 6)
@@ -1143,6 +1254,54 @@ static void add_rows(patch_sheet *sheet, int which, const patch *from, int fits)
 	}
 }
 
+/* 55EA3A03, v1, all regions */
+static void my_version(patch_sheet *sheet, const body *xbe)
+{
+	uint32_t at = number(xbe->data + 0x118) - number(xbe->data + 0x104), region;
+	char disc[12] = "";
+	const char *where = "";
+
+	if (at < 0x10000 && at + 0xB0 <= xbe->size)
+	{
+		region = number(xbe->data + at + 0xA0) & 7;
+		where = region == 7 ? ", all regions" : region == 4 ? ", PAL" : region == 2 ? ", japan" : region == 1 ? ", NTSC"
+			: region == 3 ? ", NTSC + japan" : region ? ", PAL + other" : "";
+		if (number(xbe->data + at + 0xAC) < 0x10000)
+			snprintf(disc, sizeof(disc), ", v%u", (unsigned)(number(xbe->data + at + 0xAC) & 0xFFFF));
+	}
+	snprintf(sheet->mine, sizeof(sheet->mine), "urs is %08X%s%s", (unsigned)sheet->crc, disc, where);
+}
+
+/* why it is not one to switch on. one: 0 if it could not be read */
+static void left_out(patch_row *row, int which, const patch *one, int fits)
+{
+	const patch_file *from = &files[which];
+	char region[32] = "", disc[12] = "";
+
+	memset(row, 0, sizeof(*row));
+	row->file = which;
+	row->parent = -1;
+	row->out = 1;
+	strcpy(row->author, from->author);
+	strcpy(row->label, from->kind);
+	if (from->region[0])
+		snprintf(region, sizeof(region), ", %s", from->region);
+	if (from->disc && from->disc < 0x10000)
+		snprintf(disc, sizeof(disc), ", v%u", (unsigned)from->disc);
+	if (!one)
+		strcpy(row->about, "changes more than the xbe, cant do that");
+	else if (one->elsewhere)
+		snprintf(row->about, sizeof(row->about), "for %s, another file of it", one->target[0] ? one->target : "another xbe");
+	else if (fits == NOBODY_KNOWS)
+		snprintf(row->about, sizeof(row->about), "no way to check it%s%s", disc, region);
+	else if (one->crcs > 1)
+		snprintf(row->about, sizeof(row->about), "for %08X +%d more%s", (unsigned)one->crc[0], one->crcs - 1, region);
+	else if (one->crcs)
+		snprintf(row->about, sizeof(row->about), "for %08X%s%s", (unsigned)one->crc[0], disc, region);
+	else
+		snprintf(row->about, sizeof(row->about), "for another version%s%s", disc, region);
+}
+
 static int by_kind(const patch_file *one)
 {
 	return strstr(one->kind, "480") ? 0 : strstr(one->kind, "720") ? 1
@@ -1153,7 +1312,10 @@ int patches_open(const patch_game *game, patch_sheet *sheet, progress_call progr
 {
 	body xbe;
 	patch one;
-	int i, j, kind, fits, error, on;
+	static patch_row outs[PATCH_ROWS];
+	char path[PATH_SIZE];
+	uint32_t files_now, files_then = 0;
+	int i, j, kind, fits, error, on, out = 0;
 
 	memset(sheet, 0, sizeof(*sheet));
 	copy(sheet->custom.name, sizeof(sheet->custom.name), game->name, -1);
@@ -1168,6 +1330,7 @@ int patches_open(const patch_game *game, patch_sheet *sheet, progress_call progr
 	if ((error = open_body(&xbe, sheet, 0, progress)))
 		return error;
 	sheet->crc = crc_of(xbe.data, xbe.size);
+	my_version(sheet, &xbe);
 	for (kind = 0; kind < 4; kind++)
 		for (i = 0; i < file_count; i++)
 		{
@@ -1180,11 +1343,15 @@ int patches_open(const patch_game *game, patch_sheet *sheet, progress_call progr
 			if (!patch_read(&one, &files[i]))
 			{
 				sheet->unsure++;
+				if (out < PATCH_ROWS)
+					left_out(&outs[out++], i, 0, 0);
 				continue;
 			}
 			if (one.elsewhere)
 			{
 				sheet->other++;
+				if (out < PATCH_ROWS)
+					left_out(&outs[out++], i, &one, 0);
 				patch_free(&one);
 				continue;
 			}
@@ -1216,24 +1383,40 @@ int patches_open(const patch_game *game, patch_sheet *sheet, progress_call progr
 				sheet->other++;
 			else
 				sheet->unsure++;
+			if (fits != FITS && fits != FITS_PARTLY && out < PATCH_ROWS)
+				left_out(&outs[out++], i, &one, fits);
 			patch_free(&one);
 		}
 	close_body(&xbe);
-	/* several 720p ones: then the name goes with it */
-	for (i = 0; i < sheet->rows; i++)
-		for (j = i + 1; j < sheet->rows && sheet->row[i].parent < 0; j++)
-			if (sheet->row[j].parent < 0 && !strcmp(sheet->row[i].label, sheet->row[j].label))
-				snprintf(sheet->row[j].label + strlen(sheet->row[j].label),
-					sizeof(sheet->row[j].label) - strlen(sheet->row[j].label), "%s%s",
-					strcmp(sheet->row[i].author, sheet->row[j].author) ? ", " : " ",
-					strcmp(sheet->row[i].author, sheet->row[j].author) ? sheet->row[j].author : "2");
-	on = read_note(sheet);
+	sheet->fit = sheet->rows;
+	for (i = 0; i < out && sheet->rows < PATCH_ROWS; i++)
+		sheet->row[sheet->rows++] = outs[i];
+	/* several 720p ones: then the name goes with it. From the end, so that the
+	ones before it still have their own label */
+	for (j = sheet->rows - 1; j > 0; j--)
+	{
+		int like = 0, mine = 0, length = (int)strlen(sheet->row[j].label);
+
+		for (i = 0; i < j && sheet->row[j].parent < 0; i++)
+			if (sheet->row[i].parent < 0 && !strcmp(sheet->row[i].label, sheet->row[j].label))
+			{
+				like++;
+				mine += !strcmp(sheet->row[i].author, sheet->row[j].author);
+			}
+		if (like && !mine)
+			snprintf(sheet->row[j].label + length, sizeof(sheet->row[j].label) - length, ", %s", sheet->row[j].author);
+		else if (like)
+			snprintf(sheet->row[j].label + length, sizeof(sheet->row[j].label) - length, " %d", like + 1);
+	}
+	on = read_note(sheet, &files_then);
+	sheet->extras = extra_files(sheet, path, &files_now) != 0;
 	recomp_check(&sheet->custom, &sheet->install, progress);
 	for (i = j = 0; i < sheet->rows; i++)
 		j += sheet->row[i].on;
 	/* (the note says so, but is it?) */
 	if (j)
-		sheet->changed = !on || sheet->install.state != INSTALL_READY || !sheet->install.on;
+		sheet->changed = !on || sheet->install.state != INSTALL_READY || !sheet->install.on
+			|| files_now != files_then;
 	else	/* one without its note, from a power cut: all off takes it out */
 		sheet->changed = sheet->install.state == INSTALL_READY || sheet->install.state == INSTALL_OLD;
 	return RECOMP_OK;
@@ -1243,8 +1426,8 @@ int patches_apply(patch_sheet *sheet, char *why, int size, progress_call progres
 {
 	recomp_patch *made = &sheet->custom.patch[0];
 	patch *parts = calloc(PATCH_ROWS, sizeof(*parts));
-	char path[PATH_SIZE];
-	uint32_t more = 0;
+	char path[PATH_SIZE], extra[PATH_SIZE];
+	uint32_t more = 0, files_now;
 	body xbe;
 	extras also;
 	sha256 hash;
@@ -1301,6 +1484,7 @@ int patches_apply(patch_sheet *sheet, char *why, int size, progress_call progres
 	}
 	if (!error && count)
 	{
+		made->files = extra_files(sheet, extra, &files_now);
 		made->data = xbe.data;
 		made->result_size = xbe.size;
 		sha256_begin(&hash);
@@ -1310,15 +1494,17 @@ int patches_apply(patch_sheet *sheet, char *why, int size, progress_call progres
 		error = recomp_build(&sheet->custom, &sheet->install, progress);
 		if (!error)
 			error = recomp_use(&sheet->custom, &sheet->install, 1, progress);
-		if (!error && !write_note(sheet))
+		if (!error && !write_note(sheet, files_now))
 			error = RECOMP_CANT_WRITE;
 		made->data = 0;
+		made->files = 0;
 	}
 	else if (!error)
 	{
-		if ((sheet->install.state == INSTALL_READY || sheet->install.state == INSTALL_OLD)
-			&& !recomp_remove(&sheet->custom, &sheet->install))
-			error = RECOMP_CANT_WRITE;
+		if (sheet->install.state == INSTALL_READY || sheet->install.state == INSTALL_OLD)
+			error = recomp_remove(&sheet->custom, &sheet->install) ? RECOMP_OK : RECOMP_CANT_WRITE;
+		else if (sheet->install.image[0])	/* what a power cut has left, if anything */
+			recomp_remove(&sheet->custom, &sheet->install);
 		if (!error && note_path(sheet, path) && file_exists(path) && !file_delete(path))
 			error = RECOMP_CANT_WRITE;
 	}

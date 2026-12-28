@@ -376,6 +376,7 @@ enum
 {
 	NOTE = 3 * SECTOR, NOTE_NAME = 8, NOTE_SIZE = 48, NOTE_ROOT = 52, NOTE_CUSTOM = 56,
 	NOTE_BLOCK = 60, NOTE_LENGTH = 64, NOTE_HEADER = 68, NOTE_AT = 100, NOTE_HASH = 2016,
+	NOTE_ROOT_SIZE = 104, NOTE_CUSTOM_SIZE = 108,	/* 0 in older ones: the same */
 	TAIL = 16,
 	BIGGEST = 0xFFFF0000u		/* a file on the console's drive ends before 4 GB */
 };
@@ -451,8 +452,12 @@ const char *image_grown_name(const image *disc)
 
 void image_look(image *disc, int custom)
 {
-	if (disc->grown)
-		disc->root = number(disc->note + (custom ? NOTE_CUSTOM : NOTE_ROOT));
+	uint32_t size = number(disc->note + (custom ? NOTE_CUSTOM_SIZE : NOTE_ROOT_SIZE));
+
+	if (!disc->grown)
+		return;
+	disc->root = number(disc->note + (custom ? NOTE_CUSTOM : NOTE_ROOT));
+	disc->root_size = size ? size : disc->root_size;
 }
 
 /* ---------- a sector in exactly as many bytes as it had: the ones behind it
@@ -515,7 +520,7 @@ static uint32_t pack_lz4(const uint8_t *from, uint32_t plain, uint8_t *to, uint3
 
 /* old: the block there is now, length bytes. made: the same length, for sector */
 static int same_length(const uint8_t *old, uint32_t length, int packed, const uint8_t *sector,
-	const uint8_t *was, uint8_t *made)
+	const uint8_t *was, uint32_t count, uint8_t *made)
 {
 	static uint8_t block[SECTOR + 64], test[SECTOR];
 	uint32_t i, j, plain, size, pad;
@@ -525,13 +530,13 @@ static int same_length(const uint8_t *old, uint32_t length, int packed, const ui
 		memcpy(made, sector, SECTOR);
 		return length == SECTOR;
 	}
-	/* mostly the four bytes are just there as they are */
-	for (i = 1; i + 4 <= length; i++)
+	/* mostly the bytes are just there as they are */
+	for (i = 1; i + count <= length; i++)
 	{
-		if (memcmp(old + i, was + 20, 4))
+		if (memcmp(old + i, was + 20, count))
 			continue;
 		memcpy(made, old, length);
-		for (j = 0; j < 4; j++)
+		for (j = 0; j < count; j++)
 			made[i + j] = sector[20 + j];
 		if (unpack_lz4(made + 1, length - 1 - made[0], test) && !memcmp(test, sector, SECTOR))
 			return 1;
@@ -561,7 +566,9 @@ typedef struct
 	uint8_t header[32], block[2][SECTOR];
 } plan;
 
-static int make_plan(image *disc, uint32_t length, plan *to)
+/* extra: sectors of other files, between the note and the main folder, that is
+root_size long then */
+static int make_plan(image *disc, uint32_t length, uint32_t extra, uint32_t root_size, plan *to)
 {
 	const image_part *last = &disc->part[disc->parts - 1], *first = &disc->part[0];
 	uint8_t pair[8], volume[SECTOR], other[SECTOR];
@@ -589,9 +596,9 @@ static int make_plan(image *disc, uint32_t length, plan *to)
 	count = sectors_for(to->size - to->index);
 	to->first = to->index ? to->sectors + (uint32_t)count : (uint32_t)count;
 	to->table = to->first + NOTE / SECTOR;
-	to->count = NOTE / SECTOR + sectors_for(disc->root_size) + sectors_for(length);
+	to->count = NOTE / SECTOR + extra + sectors_for(root_size) + sectors_for(length);
 	end = to->index + count * SECTOR;
-	if (end + (uint64_t)to->count * SECTOR > BIGGEST)
+	if (extra > BIGGEST / SECTOR || end + (uint64_t)to->count * SECTOR > BIGGEST)
 		return 0;
 	to->at = (uint32_t)end;
 	to->new_index = to->at + to->count * SECTOR;
@@ -599,8 +606,8 @@ static int make_plan(image *disc, uint32_t length, plan *to)
 	if (end > BIGGEST || before + to->table < disc->start)
 		return 0;
 	to->end = (uint32_t)end;
-	to->root = before + to->table - disc->start;
-	to->xbe = to->root + sectors_for(disc->root_size);
+	to->root = before + to->table - disc->start + extra;
+	to->xbe = to->root + sectors_for(root_size);
 
 	/* the volume sector, as it is stored */
 	if (disc->grown)
@@ -638,16 +645,328 @@ static int make_plan(image *disc, uint32_t length, plan *to)
 		return 0;
 	memcpy(other, volume, SECTOR);
 	set_number(other + 20, to->root);
+	set_number(other + 24, root_size);
 	memset(to->block[1], 0, SECTOR);
-	return same_length(to->block[0], to->block_length, packed, other, volume, to->block[1]);
+	return same_length(to->block[0], to->block_length, packed, other, volume, memcmp(other + 24, volume + 24, 4) ? 8 : 4,
+		to->block[1]);
 }
 
 int image_fits(image *disc, uint32_t length)
 {
 	static plan where;
 
-	return make_plan(disc, length, &where);
+	return make_plan(disc, length, 0, disc->root_size, &where);
 }
+
+/* ---------- other files that go in with it */
+
+typedef struct
+{
+	uint32_t sector, size;
+	uint8_t *data;		/* a folder's table, or */
+	char *path;			/* a file on the drive */
+} extra;
+
+typedef struct
+{
+	extra *all;
+	int count, room;
+	uint32_t next;		/* the next free sector */
+} extras;
+
+static void extras_free(extras *of)
+{
+	while (of->count)
+	{
+		free(of->all[--of->count].data);
+		free(of->all[of->count].path);
+	}
+	free(of->all);
+	of->all = 0;
+}
+
+/* it has data and path from now on */
+static uint32_t add_extra(extras *to, uint32_t size, uint8_t *data, char *path)
+{
+	extra *more = to->all;
+	uint32_t sector = to->next;
+
+	if (to->count == to->room && (more = realloc(to->all, (to->room + 32) * sizeof(*more))))
+	{
+		to->all = more;
+		to->room += 32;
+	}
+	if (!more || (!data && !path))
+	{
+		free(data);
+		free(path);
+		return 0;
+	}
+	more = &to->all[to->count++];
+	more->sector = sector;
+	more->size = size;
+	more->data = data;
+	more->path = path;
+	to->next += sectors_for(size);
+	return sector;
+}
+
+/* the order the console looks for names in */
+static int order(const char *name, const uint8_t *entry_at)
+{
+	int i, one, two, length = entry_at[13];
+
+	for (i = 0; ; i++)
+	{
+		one = (uint8_t)name[i];
+		two = i < length ? entry_at[ENTRY + i] : 0;
+		one = one >= 'a' && one <= 'z' ? one - 32 : one;
+		two = two >= 'a' && two <= 'z' ? two - 32 : two;
+		if (one != two || !one)
+			return one - two;
+	}
+}
+
+/* end: behind the last entry. The new one hangs on the branch where it will be looked for */
+static uint8_t *add_entry(uint8_t *table, uint32_t *end, uint32_t room, const char *name, int kind)
+{
+	uint32_t length = (uint32_t)strlen(name), at = (*end + 3) / 4 * 4, place = 0, side, steps;
+	uint8_t *entry_at;
+
+	/* (no entry goes over the end of a sector) */
+	if (at % SECTOR + ENTRY + length > SECTOR)
+		at = (at + SECTOR - 1) / SECTOR * SECTOR;
+	if (!length || length > 255 || at + ENTRY + length > room)
+		return 0;
+	for (steps = 0; *end; steps++)
+	{
+		if (place * 4 + ENTRY > *end || steps > room / ENTRY)
+			return 0;
+		entry_at = table + place * 4 + (order(name, table + place * 4) < 0 ? 0 : 2);
+		side = entry_at[0] | entry_at[1] << 8;
+		if (!side || side == 0xFFFF)
+		{
+			entry_at[0] = (uint8_t)(at / 4);
+			entry_at[1] = (uint8_t)(at / 4 >> 8);
+			break;
+		}
+		place = side;
+	}
+	entry_at = table + at;
+	memset(entry_at, 0, ENTRY);
+	entry_at[12] = (uint8_t)kind;
+	entry_at[13] = (uint8_t)length;
+	memcpy(entry_at + ENTRY, name, length);
+	*end = at + ENTRY + length;
+	return entry_at;
+}
+
+/* finds an entry by its name, 0 if there is none */
+static uint8_t *find_entry(folder *in, uint8_t *table, const char *name, int is_folder)
+{
+	entry one;
+
+	in->waiting = in->size ? 1 : 0;
+	if (in->size)
+	{
+		in->todo[0] = 0;
+		memset(in->seen, 0, (in->size + 3) / 4);
+	}
+	while (folder_entry(in, &one) > 0)
+		if (!one.folder == !is_folder && same(one.name, name))
+			return table + one.place;
+	return 0;
+}
+
+/* a copy of one of the game's folders (size 0: a new one) with all in it that is
+in path on the drive. 0 if it cannot be */
+static uint8_t *merge(image *disc, uint32_t sector, uint32_t size, const char *path, int depth, extras *to, uint32_t *length)
+{
+	char *name = malloc(PATH_SIZE), *inside = malloc(PATH_SIZE);
+	uint8_t *table = 0, *at, *child;
+	uint32_t end = 0, room = 0, where, child_size, count = 0;
+	folder in;
+	entry one;
+	void *state = 0;
+	file from;
+	int files, good = 0, more;
+
+	memset(&in, 0, sizeof(in));
+	if (name && inside && depth < DEPTH && folder_open(disc, sector, size, &in))
+	{
+		for (files = 0; files < 2; files++)
+			while (folder_next(&state, path, files, name, PATH_SIZE))
+				count++;
+		room = sectors_for(size) * SECTOR + (count * 2 * (ENTRY + 64) + SECTOR - 1) / SECTOR * SECTOR;
+		room = room > TABLE_LIMIT ? TABLE_LIMIT : room < SECTOR ? SECTOR : room;
+		good = (table = malloc(room)) != 0;
+	}
+	if (good)
+	{
+		memset(table, 0xFF, room);
+		if (in.size)
+			memcpy(table, in.table, sectors_for(size) * SECTOR);
+		while ((more = folder_entry(&in, &one)) > 0)
+			if (one.place + ENTRY + strlen(one.name) > end)
+				end = one.place + ENTRY + (uint32_t)strlen(one.name);
+		good = !more;
+	}
+	for (files = 0; good && files < 2; files++)
+	{
+		while (good && folder_next(&state, path, files, name, PATH_SIZE))
+		{
+			if (files && !depth && same(name, "default.xbe"))
+				continue;
+			good = snprintf(inside, PATH_SIZE, "%s%s%s", path, SLASH, name) < PATH_SIZE;
+			/* (what is there with that name but the other way around: a file is no folder) */
+			if (!good || find_entry(&in, table, name, files))
+			{
+				good = 0;
+				break;
+			}
+			at = find_entry(&in, table, name, !files);
+			if (files)
+			{
+				char *copy_of = malloc(strlen(inside) + 1);
+
+				if (copy_of)
+					strcpy(copy_of, inside);
+				from = file_open(inside);
+				child_size = from ? file_size(from) : 0;
+				if (from)
+					file_close(from);
+				if (!from)
+				{
+					free(copy_of);
+					copy_of = 0;
+				}
+				where = add_extra(to, child_size, 0, copy_of);
+			}
+			else
+			{
+				child = merge(disc, at ? number(at + 4) : 0, at ? number(at + 8) : 0, inside, depth + 1, to, &child_size);
+				where = child ? add_extra(to, child_size, child, 0) : 0;
+			}
+			if (!at)
+				at = add_entry(table, &end, room, name, files ? 0x80 : FOLDER);
+			good = where && at;
+			if (good)
+			{
+				set_number(at + 4, where);
+				set_number(at + 8, child_size);
+			}
+		}
+		folder_stop(&state);
+	}
+	folder_close(&in);
+	free(name);
+	free(inside);
+	if (!good)
+	{
+		free(table);
+		return 0;
+	}
+	/* (an empty one has a sector with nothing in it) */
+	*length = end > size ? sectors_for(end) * SECTOR : size ? size : SECTOR;
+	return table;
+}
+
+/* one folder down the path at a time */
+static int go_to(image *disc, const char *path, uint32_t *sector, uint32_t *size)
+{
+	char name[256];
+	folder in;
+	const uint8_t *at;
+	size_t length;
+
+	*sector = disc->root;
+	*size = disc->root_size;
+	while (*path)
+	{
+		length = strcspn(path, "/\\");
+		if (length >= sizeof(name) || !folder_open(disc, *sector, *size, &in))
+			return 0;
+		memcpy(name, path, length);
+		name[length] = 0;
+		at = find_entry(&in, in.table, name, 1);
+		if (at)
+		{
+			*sector = number(at + 4);
+			*size = number(at + 8);
+		}
+		folder_close(&in);
+		if (!at)
+			return 0;
+		path += length + (path[length] != 0);
+	}
+	return 1;
+}
+
+int image_list(image *disc, const char *path, int (*found)(void *with, const char *name, int folder, uint32_t size), void *with)
+{
+	uint32_t sector, size;
+	folder in;
+	entry one;
+	int more;
+
+	if (!go_to(disc, path, &sector, &size) || !folder_open(disc, sector, size, &in))
+		return 0;
+	while ((more = folder_entry(&in, &one)) > 0)
+		if (!found(with, one.name, one.folder != 0, one.size))
+			break;
+	folder_close(&in);
+	return more >= 0;
+}
+
+static int same_file(image *disc, uint32_t sector, uint32_t size, const char *path)
+{
+	file from = file_open(path);
+	uint8_t *mine = malloc(IMAGE_RUN * SECTOR);
+	uint32_t at, length;
+	int good = from && mine && file_size(from) == size;
+
+	for (at = 0; good && at < size; at += length)
+	{
+		length = size - at < IMAGE_RUN * SECTOR ? size - at : IMAGE_RUN * SECTOR;
+		good = image_read(disc, sector + at / SECTOR, sectors_for(length), disc->data) && file_read(from, mine, length)
+			&& !memcmp(mine, disc->data, length);
+	}
+	if (from)
+		file_close(from);
+	free(mine);
+	return good;
+}
+
+static int has(image *disc, uint32_t sector, uint32_t size, const char *path, int depth)
+{
+	char *name = malloc(PATH_SIZE), *inside = malloc(PATH_SIZE);
+	const uint8_t *at;
+	folder in;
+	void *state = 0;
+	int files, good;
+
+	memset(&in, 0, sizeof(in));
+	good = name && inside && depth < DEPTH && folder_open(disc, sector, size, &in);
+	for (files = 0; good && files < 2; files++)
+	{
+		while (good && folder_next(&state, path, files, name, PATH_SIZE))
+		{
+			if (files && !depth && same(name, "default.xbe"))
+				continue;
+			at = find_entry(&in, in.table, name, !files);
+			good = at && snprintf(inside, PATH_SIZE, "%s%s%s", path, SLASH, name) < PATH_SIZE
+				&& (files ? same_file(disc, number(at + 4), number(at + 8), inside)
+					: has(disc, number(at + 4), number(at + 8), inside, depth + 1));
+		}
+		folder_stop(&state);
+	}
+	folder_close(&in);
+	free(name);
+	free(inside);
+	return good;
+}
+
+int image_has(image *disc, const char *files) { return has(disc, disc->root, disc->root_size, files, 0); }
 
 /* ---------- doing it */
 
@@ -669,22 +988,61 @@ static int put_nothing(image *disc, uint32_t length)
 	return length < SECTOR && (!length || image_put(disc, nothing, length));
 }
 
-int image_grow(image *disc, const char *name, uint32_t length)
+static int put_extra(image *disc, const extra *one)
+{
+	file from;
+	uint32_t at, length;
+	int good;
+
+	if (one->data)
+		return image_put(disc, one->data, sectors_for(one->size) * SECTOR);
+	if (!(from = file_open(one->path)))
+		return 0;
+	good = file_size(from) == one->size;
+	for (at = 0; good && at < one->size; at += length)
+	{
+		length = one->size - at < sizeof(disc->data) ? one->size - at : (uint32_t)sizeof(disc->data);
+		good = file_read(from, disc->data, length) && image_put(disc, disc->data, length);
+	}
+	file_close(from);
+	return good && put_nothing(disc, (SECTOR - one->size % SECTOR) % SECTOR);
+}
+
+int image_grow(image *disc, const char *name, uint32_t length, const char *files)
 {
 	static plan where;
+	extras more = { 0 };
 	folder in;
-	entry one;
-	uint32_t custom;
-	int found = 0, good;
+	uint8_t *table = 0, *at;
+	uint32_t base, size = disc->root_size;
+	int good, i;
 
-	if (disc->grown || disc->left_over || strlen(name) >= GROWN_NAME || !make_plan(disc, length, &where))
+	if (disc->grown || disc->left_over || strlen(name) >= GROWN_NAME || !make_plan(disc, length, 0, size, &where)
+		|| !folder_open(disc, disc->root, size, &in))
 		return 0;
+	base = more.next = where.root;
+	if (files)
+		table = merge(disc, disc->root, disc->root_size, files, 0, &more, &size);
+	else if ((table = malloc(sectors_for(size) * SECTOR + 1)))
+		memcpy(table, in.table, sectors_for(size) * SECTOR);
+	at = table ? find_entry(&in, table, "default.xbe", 0) : 0;
+	folder_close(&in);
+	if (!at || !make_plan(disc, length, more.next - base, size, &where))
+	{
+		free(table);
+		extras_free(&more);
+		return 0;
+	}
+	set_number(at + 4, where.xbe);
+	set_number(at + 8, length);
 	memset(disc->note, 0, NOTE);
 	memcpy(disc->note, magic, 8);
 	strcpy((char *)disc->note + NOTE_NAME, name);
 	set_number(disc->note + NOTE_SIZE, where.size);
 	set_number(disc->note + NOTE_ROOT, disc->root);
 	set_number(disc->note + NOTE_CUSTOM, where.root);
+	set_number(disc->note + NOTE_ROOT_SIZE, disc->root_size);
+	set_number(disc->note + NOTE_CUSTOM_SIZE, size);
 	set_number(disc->note + NOTE_BLOCK, where.block_at);
 	set_number(disc->note + NOTE_LENGTH, where.block_length);
 	memcpy(disc->note + NOTE_HEADER, where.header, 32);
@@ -692,22 +1050,16 @@ int image_grow(image *disc, const char *name, uint32_t length)
 	memcpy(disc->note + SECTOR, where.block, 2 * SECTOR);
 	note_hash(disc->note, disc->note + NOTE_HASH);
 
-	if (!folder_open(disc, disc->root, disc->root_size, &in))
-		return 0;
-	while (!found && folder_entry(&in, &one) > 0)
-		found = !one.folder && same(one.name, "default.xbe");
-	custom = sectors_for(disc->root_size) * SECTOR;
-	if (found)
-	{
-		set_number(in.table + one.place + 4, where.xbe);
-		set_number(in.table + one.place + 8, length);
-		/* from here on there is something to clean up */
-		disc->left_over = 1;
-		disc->put = where.size;
-	}
-	good = found && put_nothing(disc, where.at - where.size) && image_put(disc, disc->note, NOTE)
-		&& file_flush(disc->part[disc->parts - 1].from) && image_put(disc, in.table, custom);
-	folder_close(&in);
+	/* from here on there is something to clean up */
+	disc->left_over = 1;
+	disc->put = where.size;
+	good = put_nothing(disc, where.at - where.size) && image_put(disc, disc->note, NOTE)
+		&& file_flush(disc->part[disc->parts - 1].from);
+	for (i = 0; good && i < more.count; i++)
+		good = put_extra(disc, &more.all[i]);
+	good = good && image_put(disc, table, sectors_for(size) * SECTOR);
+	free(table);
+	extras_free(&more);
 	return good;
 }
 

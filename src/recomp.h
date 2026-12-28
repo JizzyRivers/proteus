@@ -24,6 +24,7 @@ typedef struct
 	uint32_t mask[RECOMP_MASKS][2];		/* offset, length */
 	int whole;		/* no patch but a complete xbe that is put next to the game, any version of it */
 	const uint8_t *data;	/* the complete xbe is here, not in a file (patches.h) */
+	const char *files;	/* a folder with more that goes in the image with it, or 0 */
 	char path[PATH_SIZE];
 } recomp_patch;
 

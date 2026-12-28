@@ -5,6 +5,7 @@ CLI.C: the launcher without its screen, for the tests:
    cli <recomps folder> <drive> [build | on | off | remove | unpack <folder>]
 One line for each game it finds, and what came of it. */
 
+#include "../src/extras.h"
 #include "../src/newest.h"
 #include "../src/patches.h"
 #include "../src/recomp.h"
@@ -39,19 +40,63 @@ static int patches(int count, char **words)
 	for (j = 0; j < 2; j++)
 	{
 		printf("%s %d crc %08X rows %d other %d unsure %d state %d on %d changed %d\n", j ? "after" : "open", error,
-			(unsigned)sheet.crc, sheet.rows, sheet.other, sheet.unsure, sheet.install.state, sheet.install.on, sheet.changed);
-		for (i = 0; i < sheet.rows; i++)
+			(unsigned)sheet.crc, sheet.fit, sheet.other, sheet.unsure, sheet.install.state, sheet.install.on, sheet.changed);
+		if (getenv("PATCHES_OUT"))
+		{
+			printf("%s\n", sheet.mine);
+			for (i = sheet.fit; i < sheet.rows; i++)
+				printf("no %s|%s\n", sheet.row[i].label, sheet.row[i].about);
+			for (i = 0; i < sheet.fit; i++)
+				if (sheet.row[i].link[0])
+					printf("link %s\n", sheet.row[i].link);
+		}
+		for (i = 0; i < sheet.fit; i++)
 			printf("%s%s%s%s|%s|%s\n", sheet.row[i].parent >= 0 ? "  " : "", sheet.row[i].on ? "[x] " : "[ ] ",
 				sheet.row[i].label, sheet.row[i].partly ? " (partly)" : "", sheet.row[i].author, sheet.row[i].about);
 		if (j || count < 6 || error)
 			return 0;
-		for (i = 0; words[5][i] && i < sheet.rows; i++)
+		for (i = 0; words[5][i] && i < sheet.fit; i++)
 			if (words[5][i] != '-')
 				sheet.row[i].on = words[5][i] == '1';
 		error = patches_apply(&sheet, why, sizeof(why), 0);
 		if (why[0])
 			printf("%s\n", why);
 	}
+	return 0;
+}
+
+/* cli extras <file> <name> <game folder> <image or -> <which, -1 all> [<folder to open, or ..> ...] */
+static int extras(int count, char **words)
+{
+	static extras_got got;
+	static places at;
+	static recomp_install install;
+	int i, j, good;
+
+	good = extras_open(&got, words[2], words[3]);
+	printf("got %d zip %d left out %d\n", good, got.zip, got.left_out);
+	for (i = 0; i < got.count; i++)
+		printf("- %s %u\n", got.file[i].name, (unsigned)got.file[i].size);
+	strcpy(install.folder, words[4]);
+	strcpy(install.image, words[5][0] == '-' ? "" : words[5]);
+	good = places_start(&at, &install, got.zip && atoi(words[6]) < 0 ? "" : words[3]);
+	for (i = 7; good && i < count; i++)
+	{
+		if (!strcmp(words[i], ".."))
+			good = places_up(&at);
+		else
+		{
+			for (j = 0; j < at.rows && strcmp(at.row[j].name, words[i]); j++)
+				;
+			good = places_open(&at, j);
+		}
+	}
+	printf("at %d %s|", good, at.inside ? at.path : at.path + strlen(words[4]));
+	for (i = 0; i < at.rows; i++)
+		printf("%s%s ", at.row[i].name, at.row[i].folder ? "/" : "");
+	printf("\n");
+	if (good && got.count && atoi(words[6]) >= -1)
+		printf("put %d\n", extras_put(&got, atoi(words[6]), &at, 0));
 	return 0;
 }
 
@@ -71,6 +116,8 @@ int main(int count, char **words)
 		printf("%d %s\n", i, version);
 		return 0;
 	}
+	if (count > 6 && !strcmp(words[1], "extras"))
+		return extras(count, words);
 	if (count > 3 && !strcmp(words[1], "patches"))
 		return patches(count, words);
 	if (count < 3)

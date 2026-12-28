@@ -5,6 +5,7 @@ LINKING.md. The same thread asks the store for newer versions, once when the
 launcher starts: without a cable or an answer nobody hears about that. */
 
 #include "linking.h"
+#include "fetch.h"
 #include "files.h"
 #include "newest.h"
 #include "store_key.h"
@@ -28,6 +29,9 @@ static int have_lock, net_running;
 static int running, asking, link_next;
 static char newest[1000];
 static volatile LONG stop;
+static char fetch_link[400], fetch_path[PATH_SIZE], fetch_words[80];
+static int fetch_next;
+static volatile int fetch_percent;
 static HANDLE thread;
 
 static void say(int step, const char *words)
@@ -259,6 +263,31 @@ static void link_now(void)
 	say(wrong && !stop ? LINKING_FAILED : LINKING_IDLE, wrong && !stop ? wrong : "");
 }
 
+static int find_host(const char *host, int port, unsigned char address[4])
+{
+	np_address found;
+
+	if (stop || !nxdk_find(host, (uint16_t)port, &found))
+		return 0;
+	memcpy(address, found.ip, 4);
+	return 1;
+}
+
+static void luck(unsigned char *to, int size)
+{
+	nxdk_random(NULL, to, size);
+}
+
+static void fetch_now(void)
+{
+	const char *wrong = !start_net() ? "no network. is the cable in?"
+		: fetch_file(fetch_link, fetch_path, find_host, luck, &fetch_percent, &stop);
+
+	EnterCriticalSection(&lock);
+	snprintf(fetch_words, sizeof(fetch_words), "%s", wrong ? wrong : "");
+	LeaveCriticalSection(&lock);
+}
+
 static DWORD WINAPI work(LPVOID nothing)
 {
 	(void)nothing;
@@ -266,6 +295,13 @@ static DWORD WINAPI work(LPVOID nothing)
 		ask_newest();
 	EnterCriticalSection(&lock);
 	asking = 0;
+	while (fetch_next)
+	{
+		LeaveCriticalSection(&lock);
+		fetch_now();
+		EnterCriticalSection(&lock);
+		fetch_next = 0;
+	}
 	while (link_next)
 	{
 		link_next = 0;
@@ -332,11 +368,45 @@ void linking_start(void)
 		say(LINKING_FAILED, "out of memory");
 }
 
+int linking_fetch(const char *link, const char *path)
+{
+	int good;
+
+	if (!(PhyGetLinkState(TRUE) & CABLE))
+		return -1;
+	EnterCriticalSection(&lock);
+	good = (!running || asking) && !fetch_next && strlen(link) < sizeof(fetch_link) && strlen(path) < sizeof(fetch_path);
+	if (good)
+	{
+		strcpy(fetch_link, link);
+		strcpy(fetch_path, path);
+		strcpy(fetch_words, "out of memory");
+		fetch_percent = -1;
+		fetch_next = 1;
+		if (!running && !start_work())
+			good = fetch_next = 0;
+	}
+	LeaveCriticalSection(&lock);
+	return good;
+}
+
+int linking_fetching(int *percent, char *words, int size)
+{
+	int busy;
+
+	EnterCriticalSection(&lock);
+	busy = fetch_next;
+	*percent = fetch_percent;
+	snprintf(words, size, "%s", busy ? "" : fetch_words);
+	LeaveCriticalSection(&lock);
+	return busy;
+}
+
 void linking_stop(void)
 {
 	EnterCriticalSection(&lock);
 	/* (it was still waiting for its turn) */
-	if (asking)
+	if (asking && !fetch_next)
 	{
 		link_next = 0;
 		now.step = LINKING_IDLE;

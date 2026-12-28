@@ -607,7 +607,7 @@ static void draw_working(void)
 	text_fit(LEFT, 150, ROOM, FACE_NAME, 4, FOAM, name);
 	snprintf(line, sizeof(line), "%d%%", percent);
 	text(LEFT, 252, FACE_NUMBER, ground, line);
-	text_right(336, 252, FACE_ACTION, FOAM, v->unpacking ? "unpacking" : "setting up");
+	text_right(336, 252, FACE_ACTION, FOAM, v->getting[0] ? "getting it" : v->unpacking ? "unpacking" : "setting up");
 	text_fit(LEFT, 322, ROOM, FACE_TEXT, 3, FOAM, v->what);
 	if (v->unpacking)
 		text_fit(LEFT, 352, ROOM, FACE_QUIET, 2, QUIET, "this takes some minutes, but only once");
@@ -760,7 +760,7 @@ static void draw_patch_list(void)
 	picture(shape, -5, 2, 0, 0);
 	draw_rows(v->patch_games, PATCH_LIST, shape, patch_game_row);
 	rule(340);
-	snprintf(line, sizeof(line), "%d of %d. left n right: next letter", v->row + 1, v->patch_games);
+	snprintf(line, sizeof(line), "%d of %d. hold L or R to go fast", v->row + 1, v->patch_games);
 	text_fit(LEFT, 364, ROOM, FACE_TEXT, 3, FOAM, line);
 	folder(387, v->patch_game[v->row].folder, 1);
 	finish(list, 3);
@@ -769,8 +769,8 @@ static void draw_patch_list(void)
 static void patch_row_draw(int row, int y, uint32_t color, uint32_t mark)
 {
 	const patch_row *one = &v->sheet->row[row];
-	int part = one->parent >= 0, dead = part && !v->sheet->row[one->parent].on;
-	const char *state = one->on && !dead ? "on" : "off";
+	int part = one->parent >= 0, dead = one->out || (part && !v->sheet->row[one->parent].on);
+	const char *state = one->out ? "no" : one->on && !dead ? "on" : "off";
 
 	if (color != INK && dead)
 		color = mix(FOAM, SHEET, 0.45f);
@@ -781,6 +781,7 @@ static void patch_row_draw(int row, int y, uint32_t color, uint32_t mark)
 static void draw_patches(void)
 {
 	static const button list[] = { { "A", "on/off" }, { "B", "back" }, { "START", "play" }, { "X", "put em in" } };
+	static const button more[] = { { "A", "on/off" }, { "B", "back" }, { "BLACK", "get file" }, { "X", "put em in" } };
 	const patch_sheet *sheet = v->sheet;
 	const patch_row *one = &sheet->row[v->row];
 	const proteus *shape = him(v->outcome == WENT_WELL ? MAN : LION);
@@ -806,10 +807,15 @@ static void draw_patches(void)
 	rule(340);
 	if (v->outcome)
 		sentence(362, v->notice);
+	else if (one->out)
+	{
+		text_fit(LEFT, 362, ROOM, FACE_TEXT, 3, FOAM, one->about);
+		text_fit(LEFT, 384, ROOM, FACE_TEXT, 3, AMBER, sheet->mine);
+	}
 	else
 	{
 		text_fit(LEFT, 362, ROOM, FACE_TEXT, 3, FOAM, one->about[0] ? one->about : sheet->custom.name);
-		warning = one->more ? "needs more files, see its page" : one->partly ? "only some of it fits" : one->heavy && !v->big_memory ? "can need 128 MB ram" : "";
+		warning = one->link[0] ? "needs a file, black gets it" : one->more ? "needs more files, see its page" : one->partly ? "only some of it fits" : one->heavy && !v->big_memory ? "can need 128 MB ram" : "";
 		if (sheet->changed)
 			snprintf(line, sizeof(line), "not in yet%s%s", warning[0] ? ". " : "", warning);
 		else
@@ -817,7 +823,77 @@ static void draw_patches(void)
 				one->author[0] && warning[0] ? ". " : "", warning);
 		text_fit(LEFT, 384, ROOM, FACE_QUIET, 2, sheet->changed || warning[0] ? AMBER : QUIET, line);
 	}
-	finish(list, sheet->changed ? 4 : 3);
+	if (one->out)
+		finish(list + 1, sheet->changed ? 3 : 2);
+	else
+		finish(one->link[0] ? more : list, sheet->changed ? 4 : 3);
+}
+
+/* ---------- a file for a patch: which one of a .zip, and where it goes */
+
+static void pick_row(int row, int y, uint32_t color, uint32_t mark)
+{
+	const char *name = row ? v->got->file[row - 1].name : "all of it", *end = strrchr(name, '\\');
+	char size[24];
+
+	if (row)
+	{
+		snprintf(size, sizeof(size), "%u KB", (unsigned)(v->got->file[row - 1].size / 1024 + 1));
+		text_right(MENU, y, FACE_STATE, mark, size);
+	}
+	text_fit(LEFT, y, ROOM - 80, FACE_ROW, 4, color, end ? end + 1 : name);
+}
+
+static void draw_pick(void)
+{
+	static const button list[] = { { "A", "this one" }, { "B", "cancel" } };
+	const proteus *shape = him(LEOPARD);
+
+	picture(shape, -4, 2, 0, 0);
+	draw_rows(v->got->count + 1, PICK, shape, pick_row);
+	rule(340);
+	text_fit(LEFT, 364, ROOM, FACE_TEXT, 3, FOAM, "a zip. which one does it need?");
+	if (v->row)
+		folder(387, v->got->file[v->row - 1].name, 1);
+	else
+		text_fit(LEFT, 387, ROOM, FACE_QUIET, 3, QUIET, "without the pictures n readmes");
+	finish(list, 2);
+}
+
+static void place_row(int row, int y, uint32_t color, uint32_t mark)
+{
+	int up = v->places->path[0] != 0;
+	const place *one = &v->places->row[row - up];
+
+	if (up && !row)
+	{
+		text(LEFT, y, FACE_ROW, color, "..");
+		return;
+	}
+	if (color != INK && !one->folder)
+		color = mix(FOAM, SHEET, 0.45f);
+	text_fit(LEFT, y, ROOM - 60, FACE_ROW, 4, color, one->name);
+	if (one->folder)
+		text_right(MENU, y, FACE_STATE, mark, "folder");
+}
+
+static void draw_browse(void)
+{
+	static const button list[] = { { "A", "open" }, { "B", "cancel" }, { "X", "put it here" } };
+	const proteus *shape = him(LEOPARD);
+	const places *at = v->places;
+	char line[GOT_NAME + 40];
+
+	picture(shape, -4, 2, 0, 0);
+	draw_rows(at->rows + (at->path[0] != 0), BROWSE, shape, place_row);
+	rule(340);
+	snprintf(line, sizeof(line), "%s goes in", v->getting);
+	text_fit(LEFT, 364, ROOM, FACE_TEXT, 3, FOAM, line);
+	if (at->path[0])
+		folder(387, at->path, 1);
+	else
+		text_fit(LEFT, 387, ROOM, FACE_QUIET, 3, QUIET, at->inside ? "the game's main folder" : "pick a drive");
+	finish(list, at->inside || at->path[0] ? 3 : 2);
 }
 
 void screen_draw(const view *what, uint32_t now)
@@ -846,5 +922,7 @@ void screen_draw(const view *what, uint32_t now)
 	case FEATURES: draw_features(); break;
 	case PATCH_LIST: draw_patch_list(); break;
 	case PATCHES: draw_patches(); break;
+	case PICK: draw_pick(); break;
+	case BROWSE: draw_browse(); break;
 	}
 }

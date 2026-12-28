@@ -6,12 +6,15 @@ import hashlib
 import os
 import random
 import shutil
+import ssl
 import struct
 import subprocess
+import threading
 import sys
 import tempfile
 import unittest
 import zlib
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import zipfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -51,7 +54,7 @@ class Launcher(unittest.TestCase):
         subprocess.run(['gcc', '-std=c99', '-D_DEFAULT_SOURCE', '-g', '-O1', '-Wall', '-Wextra', '-Werror',
                         '-Wno-format-truncation', '-fsanitize=address,undefined',
                         '-fno-sanitize-recover=all', '-o', cls.cli, HERE / 'cli.c', HERE / 'files_posix.c',
-                        HERE / '../src/recomp.c', HERE / '../src/image.c', HERE / '../src/patches.c', HERE / '../src/unzip.c', HERE / '../src/newest.c',
+                        HERE / '../src/recomp.c', HERE / '../src/image.c', HERE / '../src/patches.c', HERE / '../src/unzip.c', HERE / '../src/extras.c', HERE / '../src/newest.c',
                         HERE / '../src/sha256.c'], check=True)
 
     @classmethod
@@ -593,6 +596,156 @@ class Launcher(unittest.TestCase):
                 self.assertIn('rows 1 other 0' if says else 'rows 0 other 1', lines[2])
                 self.assertEqual(lines[3:], [f'[ ] 720p|somebody|{says}'] if says else [])
 
+    def test_says_what_version(self):
+        self.patched = bytearray(self.game)
+        struct.pack_into('<I', self.game, CERTIFICATE + 0xA0, 4)
+        struct.pack_into('<I', self.game, CERTIFICATE + 0xAC, 3)
+        self.put_game(self.folder, self.game)
+        crc = zlib.crc32(self.game)
+        other = self.jmp([('at', '100:01')], 0x12345678)
+        two = self.jmp([('at', '100:01')], 0x12345678, kind='Misc')
+        old = self.jmp([('x', '11' * 20, '22' * 20)], kind='old')
+        self.put_patches(other, (two[0], two[1].replace(b'{12345678}', b'{12345678} {00000001}')),
+                         (old[0], old[1].replace(f'version={TITLE:08X}'.encode(), f'version={TITLE:08X} [00000002]'.encode())),
+                         self.jmp([('at', '100:01')], kind='blind'), self.jmp([('x', '11', '22')], kind='z', notes='for PD1.xbe'),
+                         self.jmp([('at', '100:01')], crc, kind='good'))
+        lines = self.patches('0', PATCHES_OUT='1')
+        self.assertIn('rows 1 other 4 unsure 1', lines[2])
+        self.assertEqual(lines[3:], [f'urs is {crc:08X}, v3, PAL', 'no 720p|for 12345678, NTSC', 'no Misc|for 12345678 +1 more, NTSC',
+                                     'no old|for another version, v2, NTSC', 'no blind|no way to check it, NTSC',
+                                     'no z|for pd1.xbe, another file of it', '[ ] good|somebody|a note'])
+
+    def test_title_updates(self):
+        self.patched = bytearray(self.game)
+        self.put_patches(self.jmp([('x', *self.swap(5000, 12))], name='Other Name'))
+        update = self.drive / 'TDATA' / f'{TITLE:08x}' / '$u'
+        self.put_game(update, self.game)
+        self.put_game(self.drive / 'UDATA' / 'x', self.game)
+        self.assertEqual([line.split('|')[1] for line in self.patches()[1:]], ['A Game', 'A Game update'])
+        self.patches('1', '1')
+        self.assertEqual((update / 'default.xbe').read_bytes(), self.patched)
+        self.assertEqual(self.content('default.xbe'), self.game)
+        (self.folder / 'default.xbe').unlink()
+        self.assertEqual([line.split('|')[1] for line in self.patches()[1:]], ['Other Name update'])
+
+    # ---------- files a patch needs
+
+    def merged(self, game, more):
+        game = dict(game)
+        for name, data in more.items():
+            old = next((one for one in game if one.upper() == name.upper()), name)
+            game[old] = self.merged(game.get(old, {}), data) if isinstance(data, dict) else data
+        return game
+
+    def write_tree(self, folder, files):
+        folder.mkdir(parents=True, exist_ok=True)
+        for name, data in files.items():
+            self.write_tree(folder / name, data) if isinstance(data, dict) else (folder / name).write_bytes(data)
+
+    MORE = {'hd_config.ini': b'one = 1\r\n' * 300, 'TEXT.TXT': b'another text', 'default.xbe': b'never this one',
+            'levels': {'level 3.pak': b'3' * 5000, 'new.pak': b'', **{f'a new one with a long name {i}.pak': bytes([i]) * i for i in range(90)}},
+            'New Folder': {'inside': {'deep.bin': b'deep' * 700}, 'empty': {}}, 'nothing here': {'something.txt': b'now there is'}}
+
+    def test_files_that_go_in_an_image(self):
+        for way in (dict(), dict(kind='iso'), dict(cuts=(41, 200)), dict(cuts=(33, 100), kind='iso'), dict(kind='iso', start=0x30600)):
+            with self.subTest(**way):
+                shutil.rmtree(self.folder / 'proteus-files', ignore_errors=True)
+                self.pack(**way)
+                self.two_patches()
+                start, before = way.get('start', 0), {one.name: one.read_bytes() for one in self.folder.iterdir()}
+                self.write_tree(self.folder / 'proteus-files', self.MORE)
+                self.assertIn('after 0', self.patches('0', '11')[5])
+                want = self.merged(self.inside, {**self.MORE, 'default.xbe': bytes(self.patched)})
+                self.assertEqual(images.files_of(self.images(), start), want)
+                self.assertIn('on 1 changed 0', self.patches('0')[2])
+                (self.folder / 'proteus-files' / 'hd_config.ini').write_bytes(b'one = 2')       # another one: it notices
+                self.assertIn('on 1 changed 1', self.patches('0')[2])
+                self.patches('0', '11')
+                want['hd_config.ini'] = b'one = 2'
+                self.assertEqual(images.files_of(self.images(), start), want)
+                self.run_cli('off')
+                self.patches('0', '00')
+                after = {one.name: one.read_bytes()[:len(before[one.name])] for one in self.folder.iterdir() if one.is_file()}
+                self.assertEqual(after, before)
+
+    def images(self):
+        return [one.read_bytes() for one in sorted(self.folder.iterdir()) if one.suffix in ('.cci', '.iso')]
+
+    def test_files_that_cannot_go_in(self):
+        self.pack()
+        self.two_patches()
+        before = self.images()
+        for more in ({'levels': b'a file with the name of a folder'}, {'text.txt': {'the other way': b'around'}}):
+            shutil.rmtree(self.folder / 'proteus-files', ignore_errors=True)
+            self.write_tree(self.folder / 'proteus-files', more)
+            self.assertIn('after 2', self.patches('0', '11')[5])
+            self.assertEqual(self.images(), before)
+        shutil.rmtree(self.folder / 'proteus-files')
+        self.write_tree(self.folder / 'proteus-files', self.MORE)
+        for full in ('3000', '100000', '330000'):
+            self.assertIn('after 2', self.patches('0', '11', RECOMP_FULL=full)[5])
+            self.assertEqual(self.images(), before)
+        for cut in range(1, 12):
+            self.patches('0', '11', RECOMP_CUT_WRITE=str(cut * 14))
+            self.assertIn(images.files_of(self.images())['default.xbe'], (bytes(self.game), bytes(self.patched)))
+            self.patches('0', '00')
+            self.assertEqual(self.images(), before)
+
+    def extras(self, path, name, which, *way, image='-'):
+        done = subprocess.run([self.cli, 'extras', path, name, self.folder, image, str(which), *way], capture_output=True, text=True)
+        self.assertEqual((done.returncode, done.stderr), (0, ''))
+        return done.stdout.replace('\\', '/').splitlines()
+
+    def test_where_a_file_goes(self):
+        got = self.root / 'got.tmp'
+        got.write_bytes(b'new')
+        self.write_tree(self.folder, {'System': {'default.ini': b'old', 'more': {}}, 'a.bin': b'1'})
+        self.assertEqual(self.extras(got, 'Default.ini', 0), ['got 1 zip 0 left out 0', '- Default.ini 3', 'at 1 /System|more/ default.ini ', 'put 0'])
+        files = {name.lower(): data for name, data in self.tree(self.folder / 'System').items()}
+        self.assertEqual(files, {'default.ini': b'new', 'default.ini.old': b'old', 'more': {}})
+        got.write_bytes(b'newer')                               # .old stays what the game came with
+        self.extras(got, 'Default.ini', 0)
+        files = {name.lower(): data for name, data in self.tree(self.folder / 'System').items()}
+        self.assertEqual(files, {'default.ini': b'newer', 'default.ini.old': b'old', 'more': {}})
+        self.assertEqual(self.extras(got, 'hd.ini', 0, 'System', 'more', '..', '..')[2], 'at 1 |System/ a.bin default.xbe ')
+        self.assertEqual(self.content('hd.ini'), b'newer')
+        self.assertEqual(self.extras(got, 'x.ini', -2, 'a.bin')[2][:4], 'at 0')
+        for name in ('../x.ini', 'a/../../x.ini', '..', 'x' * 43, 'a:b', ''):
+            self.assertEqual(self.extras(got, name, 0)[0][:5], 'got 0', name)
+        shutil.rmtree(self.folder / 'System')
+        self.pack()
+        image = 'A Game (USA).cci'
+        self.assertEqual(self.extras(got, 'Two.bin', 0, image=image)[2], 'at 1 deep/deeper|one.bin Two.bin ')
+        self.assertEqual(self.tree(self.folder / 'proteus-files'), {'deep': {'deeper': {'Two.bin': b'newer'}}})
+        self.assertEqual(self.extras(got, 'x.ini', -2, 'deep', 'deeper', '..', image=image)[2], 'at 1 deep|deeper/ ')
+        self.assertEqual(self.extras(got, 'x.ini', -2, '..', image=image)[2][:4], 'at 0')
+
+    def test_a_zip_with_files(self):
+        got = self.root / 'got.tmp'
+        with zipfile.ZipFile(got, 'w', zipfile.ZIP_DEFLATED) as out:
+            for name, data in (('Mod/a.arc', b'a' * 70000), ('Mod/sub/b.bin', b'b'), ('Mod/empty.bin', b''), ('Mod/Readme.txt', b'read'),
+                               ('picture.png', b'png'), ('Mod/../../out.bin', b'!'), ('/out.bin', b'!'), ('Mod/' + 'x' * 43, b'!')):
+                out.writestr(name, data)
+        lines = self.extras(got, 'x.zip', -1)
+        self.assertEqual((lines[0], lines[-1]), ('got 5 zip 1 left out 3', 'put 0'))
+        self.assertEqual(self.tree(self.folder), {'a.arc': b'a' * 70000, 'sub': {'b.bin': b'b'}, 'empty.bin': b'', 'default.xbe': bytes(self.game)})
+        self.assertEqual(sorted(one.name for one in self.root.iterdir()), ['drive', 'got.tmp', 'recomps'])
+        self.assertEqual(self.extras(got, 'Readme.txt', 3)[-1], 'put 0')
+        self.assertEqual(self.content('Readme.txt'), b'read')
+        got.write_bytes(got.read_bytes()[:-30])
+        self.assertEqual(self.extras(got, 'x.zip', -1)[0][:5], 'got 0')
+
+    def test_links(self):
+        self.patched = bytearray(self.game)
+        part = ('x', *self.swap(5000, 12))
+        for notes, link in (('Get it:<br>https://a.b/c%20d/hd.ini<br>ok', 'https://a.b/c%20d/hd.ini'), ('see http://a.b/x.zip.', 'http://a.b/x.zip'),
+                            ('https://github.com/x n https://a.b/(1)/y.cfg', 'https://a.b/(1)/y.cfg'), ('https://a.b/x.xbe', None),
+                            ('http://', None), ('https://a.b/' + 'x' * 500 + '.ini', None)):
+            with self.subTest(notes=notes[:50]):
+                self.put_patches(self.jmp([part], notes=notes))
+                self.assertEqual([line[5:] for line in self.patches('0', PATCHES_OUT='1') if line[:5] == 'link '], [link] if link else [])
+
+    @unittest.skipIf(os.name == 'nt', 'the launcher has no network on this one')
     def test_names_and_versions(self):
         self.patched = bytearray(self.game)
         patch = self.jmp([('x', *self.swap(5000, 12))], name='Wrong Name')
@@ -1008,6 +1161,179 @@ class Launcher(unittest.TestCase):
         for broken in (b'', b'RCF2', b'x' * 20000, (self.root / 'found.txt').read_bytes() + b'no bar\n'):
             (self.root / 'found.txt').write_bytes(broken)
             self.assertNotIn('recalled', self.run_cli(**where))
+
+
+class Fetching(unittest.TestCase):
+    """the downloader, from web servers on this pc"""
+    CONFIG = '''[ca]
+default_ca = one
+[one]
+database = index.txt
+new_certs_dir = .
+rand_serial = yes
+default_md = sha256
+policy = any
+unique_subject = no
+[any]
+commonName = supplied
+[leaf]
+subjectAltName = DNS:%s
+'''
+    P256 = 'ec', '-pkeyopt', 'ec_paramgen_curve:P-256'
+    P384 = 'ec', '-pkeyopt', 'ec_paramgen_curve:P-384'
+    # name: key, who says so, for which host, from, till
+    SITES = {
+        'good': (P256, 'root', 'localhost', '20200101000000Z', '20491231235959Z'),
+        'rsa': (('rsa:2048',), 'rsaroot', 'localhost', '20200101000000Z', '20491231235959Z'),
+        'later': (P384, 'root', 'localhost', '20480101000000Z', '20491231235959Z'),
+        'expired': (P256, 'root', 'localhost', '20200101000000Z', '20250101000000Z'),
+        'elsewhere': (P256, 'root', 'elsewhere', '20200101000000Z', '20491231235959Z'),
+        'unknown': (P256, 'stranger', 'localhost', '20200101000000Z', '20491231235959Z'),
+        'liar': (P256, 'liar', 'localhost', '20200101000000Z', '20491231235959Z'),
+    }
+
+    @classmethod
+    def setUpClass(cls):
+        temp = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(temp.cleanup)
+        cls.root = Path(temp.name)
+        cls.certificates()
+        cls.get = cls.root / 'get'
+        strict = ['gcc', '-std=c99', '-D_DEFAULT_SOURCE', '-g', '-O1', '-Wall', '-Wextra', '-Werror', '-Wno-format-truncation',
+                  '-fsanitize=address,undefined', '-fno-sanitize-recover=all', f'-DTEST_ROOTS="{(cls.root / "roots.h").as_posix()}"']
+        bearssl = HERE / '../src/bearssl'
+        theirs = sorted(bearssl.glob('src/*/*.c'))
+
+        def build(source):
+            subprocess.run(['gcc', '-g', '-O1', '-fsanitize=address', '-c', source, '-o', cls.root / (source.stem + '.o'),
+                            '-I', bearssl / 'src', '-I', bearssl / 'inc'], check=True)
+
+        with ThreadPoolExecutor(os.cpu_count()) as pool:
+            list(pool.map(build, theirs))
+        subprocess.run([*strict, '-o', cls.get, HERE / 'get.c', HERE / 'files_posix.c', HERE / '../src/fetch.c', HERE / '../src/secure.c',
+                        *(cls.root / (source.stem + '.o') for source in theirs)], check=True)
+
+    @classmethod
+    def certificates(cls):
+        def openssl(*words):
+            subprocess.run(['openssl', *words], check=True, capture_output=True, cwd=cls.root)
+
+        (cls.root / 'index.txt').write_text('')
+        (cls.root / 'plain.cnf').write_text('[req]\ndistinguished_name = dn\nx509_extensions = ca\n[dn]\n[ca]\nbasicConstraints = critical,CA:TRUE\n')
+        # the liar has the name of the root, not its key
+        for name, key, title in (('root', cls.P384, 'Test Root'), ('rsaroot', ('rsa:2048',), 'Test Root RSA'),
+                                 ('stranger', cls.P256, 'Stranger'), ('liar', cls.P384, 'Test Root')):
+            openssl('req', '-x509', '-config', 'plain.cnf', '-newkey', *key, '-nodes', '-subj', f'/CN={title}', '-days', '9000',
+                    '-keyout', f'{name}.key', '-out', f'{name}.crt')
+        for name, (key, by, host, start, end) in cls.SITES.items():
+            (cls.root / f'{name}.cnf').write_text(cls.CONFIG % host)
+            openssl('req', '-new', '-config', 'plain.cnf', '-newkey', *key, '-nodes', '-subj', f'/CN={host}', '-keyout', f'{name}.key.pem', '-out', f'{name}.csr')
+            openssl('ca', '-batch', '-notext', '-config', f'{name}.cnf', '-extensions', 'leaf', '-cert', f'{by}.crt', '-keyfile', f'{by}.key',
+                    '-in', f'{name}.csr', '-out', f'{name}.pem', '-startdate', start, '-enddate', end)
+        (cls.root / 'known.crt').write_text((cls.root / 'root.crt').read_text() + (cls.root / 'rsaroot.crt').read_text())
+        subprocess.run([sys.executable, HERE.parent / 'tools' / 'roots.py', cls.root / 'known.crt', cls.root / 'roots.h', 'Test Root', 'Test Root RSA'], check=True)
+
+    def site(self, name=None, change=None):
+        """starts one, https with the certificate of that name. Its port"""
+        body, asked, ports = self.body, self.asked, self.ports
+
+        class Site(BaseHTTPRequestHandler):
+            def do_GET(self):
+                asked.append(self.path)
+                kind = self.path.split('?')[0]
+                head, data, status = {}, body, 200
+                if kind.startswith('/move'):
+                    status, data = 302, b''
+                    head['Location'] = {'/move/1': '/file', '/move/2': f'http://x:{ports["http"]}/file', '/move/loop': '/move/loop',
+                                        '/move/https': f'https://localhost:{ports.get("https")}/file', '/move/away': 'ftp://x/'}.get(kind, '')
+                if kind == '/gone':
+                    status = 404
+                if kind == '/page':
+                    data = b'<!DOCTYPE html><html>hello</html>'
+                if kind == '/page/2':
+                    head['Content-Type'] = 'text/html; charset=utf-8'
+                if kind == '/chunks':
+                    head['Transfer-Encoding'] = 'chunked'
+                if kind == '/longhead':
+                    head['Set-Cookie'] = 'x' * 12000
+                self.send_response(status)
+                for key, value in head.items():
+                    self.send_header(key, value)
+                if kind not in ('/nosize', '/cut', '/chunks'):
+                    self.send_header('Content-Length', str(len(data) + (5 if kind == '/short' else 0)))
+                self.end_headers()
+                self.wfile.write(data)
+                if name and kind == '/nosize':
+                    try:
+                        self.connection.unwrap()
+                    except OSError:
+                        pass
+
+            def log_message(self, *_):
+                pass
+
+        server = ThreadingHTTPServer(('127.0.0.1', 0), Site)
+        # (it hangs up on them all the time)
+        server.handle_error = lambda *_: None
+        if name:
+            context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            context.load_cert_chain(self.root / f'{name}.pem', self.root / f'{name}.key.pem')
+            if change:
+                change(context)
+            server.socket = context.wrap_socket(server.socket, server_side=True)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        return server.server_port
+
+    def setUp(self):
+        self.body, self.asked, self.ports = random.Random(3).randbytes(150_000), [], {}
+        self.ports['http'] = self.site()
+
+    def check(self, link, says):
+        with self.subTest(link=link):
+            to = self.root / 'fetched'
+            to.unlink(missing_ok=True)
+            done = subprocess.run([self.get, link, to], capture_output=True, text=True, timeout=40)
+            self.assertEqual((done.returncode, done.stderr), (0, ''))
+            self.assertTrue(done.stdout.startswith(says), done.stdout)
+            self.assertEqual(to.read_bytes() if to.exists() else None, self.body if says.startswith('ok') else None)
+
+    BOTH = (('/file', 'ok 100'), ('/a b%20c?x=1', 'ok 100'), ('/move/1', 'ok 100'), ('/longhead', 'ok 100'), ('/move/https', 'ok 100'),
+            ('/move/loop', 'it keeps'), ('/move/away', 'thats not a link'), ('/move/none', 'thats not a link'), ('/gone', 'its gone'),
+            ('/page', 'thats a web page'), ('/page/2', 'thats a web page'), ('/chunks', 'that site does not say'), ('/short', 'it broke off'))
+
+    def test_http(self):
+        self.ports['https'] = self.site('good')
+        port = self.ports['http']
+        for path, says in self.BOTH + (('/move/2', 'ok 100'), ('/nosize', 'that site does not say')):
+            self.check(f'http://localhost:{port}{path}', says)
+        self.assertIn('/a%20b%20c?x=1', self.asked)
+        for link, says in ((f'https://localhost:{port}/file', 'no safe line'), ('http://nobody/', 'could not find'),
+                           ('ftp://x/', 'thats not a link'), ('http://a b/', 'thats not a link'), ('http://x:0/', 'thats not a link')):
+            self.check(link, says)
+
+    def test_https(self):
+        self.ports['https'] = port = self.site('good')
+        # (without a size https still knows if it was all of it)
+        for path, says in self.BOTH + (('/move/2', 'it wants to go on without'), ('/nosize', 'ok -1'), ('/cut', 'it broke off')):
+            self.check(f'https://localhost:{port}{path}', says)
+
+    def test_https_kinds(self):
+        for cipher in ('ECDHE+CHACHA20', 'ECDHE+AESGCM+AES128', 'ECDHE+AESGCM+AES256'):
+            for name in ('good', 'rsa'):
+                with self.subTest(cipher=cipher, name=name):
+                    self.check(f'https://localhost:{self.site(name, lambda one, to=cipher: one.set_ciphers(to))}/file', 'ok 100')
+
+    def test_https_nobody_should_trust(self):
+        def newest_only(context):
+            context.minimum_version = ssl.TLSVersion.TLSv1_3
+
+        for name, says in (('later', 'ok 100'), ('expired', 'its certificate is over'), ('elsewhere', 'that site shows a certificate of another'),
+                           ('unknown', 'nobody it knows'), ('liar', 'nobody it knows')):
+            self.check(f'https://localhost:{self.site(name)}/file', says)
+        self.check(f'https://localhost:{self.site("good", newest_only)}/file', 'no safe line')
+        self.assertEqual(self.asked, ['/file'])
 
 
 if __name__ == '__main__':

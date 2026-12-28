@@ -27,6 +27,8 @@ test/testgame on E:, so all of it can be tried without a real game. */
 
 /* what it found the last time (cannot be written on a disc: then it looks every time) */
 #define FOUND_FILE "D:\\found.txt"
+#define GOT_FILE "E:\\proteus.tmp"
+#define TRIGGER 12000		/* of 32767 */
 #define PATCH_GAMES_FILE "D:\\patchgames.txt"
 /* it is there when the music is off */
 #define MUTE_FILE "D:\\mute.txt"
@@ -46,6 +48,9 @@ static recomp list[RECOMPS];
 static recomp_install installs[INSTALLS];
 static patch_game patch_games[PATCH_GAMES];
 static patch_sheet sheet;
+static extras_got got;
+static places browser[2];		/* one on the screen, one to work in */
+static int picked;
 static view now = { .list = list, .installs = installs, .patch_game = patch_games, .version = VERSION, .grip = 1, .what = "" };
 static int stopped, held, running = 1, kept_found;
 static DWORD held_since;
@@ -576,6 +581,132 @@ static int apply_patches(void)
 	return !error;
 }
 
+/* a file for the patch on this row */
+static void back_to_patches(int how, const char *words)
+{
+	file_delete(GOT_FILE);
+	now.screen = PATCHES;
+	now.unpacking = now.can_stop = 0;
+	now.getting[0] = 0;
+	now.what = "";
+	now.outcome = how;
+	snprintf(now.notice, sizeof(now.notice), "%s", words);
+	now.row = picked;
+}
+
+static int which_file;
+
+static void browse(int which)
+{
+	which_file = which;
+	snprintf(now.getting, sizeof(now.getting), "%s", which < 0 ? "all of it" : extras_like(&got, which));
+	busy(0);
+	draw_progress(-1, "looking where it goes");
+	if (!places_start(&browser[0], &sheet.install, extras_like(&got, which)))
+	{
+		back_to_patches(WENT_WRONG, "could not read the game's folders");
+		return;
+	}
+	now.places = &browser[0];
+	now.screen = BROWSE;
+	now.what = "";
+	now.row = 0;
+}
+
+static void get_file(void)
+{
+	const char *link = sheet.row[now.row].link;
+	char words[sizeof(now.notice)], name[GOT_NAME];
+	int percent;
+
+	picked = now.row;
+	extras_name(name, sizeof(name), link);
+	snprintf(now.getting, sizeof(now.getting), "%s", name);
+	busy(0);
+	now.can_stop = 1;
+	percent = linking_fetch(link, GOT_FILE);
+	if (percent <= 0)
+	{
+		back_to_patches(WENT_WRONG, percent ? "no network. is the cable in?" : "the network is busy, try again in a bit");
+		return;
+	}
+	while (linking_fetching(&percent, words, sizeof(words)))
+	{
+		if (draw_progress(percent, name))
+			linking_stop();
+		Sleep(30);
+	}
+	now.can_stop = 0;
+	if (words[0])
+		back_to_patches(WENT_WRONG, words);
+	else if (!extras_open(&got, GOT_FILE, name))
+		back_to_patches(WENT_WRONG, "it cant use that file, get it on a pc");
+	else if (got.count > 1)
+	{
+		now.got = &got;
+		now.screen = PICK;
+		now.row = 0;
+	}
+	else
+		browse(0);
+}
+
+static void put_file(void)
+{
+	const places *at = now.places;
+	int error, i, any = 0;
+
+	busy(0);
+	error = extras_put(&got, which_file, at, draw_progress);
+	for (i = 0; i < sheet.fit; i++)
+		any |= sheet.row[i].parent < 0 && sheet.row[i].on;
+	if (!error && at->inside)
+	{
+		sheet.extras = 1;
+		sheet.changed = sheet.changed || any;
+	}
+	back_to_patches(error ? WENT_WRONG : WENT_WELL, error ? recomp_error(error)
+		: !at->inside ? "its there. what it replaced has .old behind it"
+		: any ? "got it. now X puts it in with the patch" : "got it. turn the patch on n it goes in too");
+}
+
+static void press_getting(int button)
+{
+	int up = now.screen == BROWSE && now.places->path[0], good;
+	int rows = now.screen == PICK ? got.count + 1 : now.places->rows + up;
+	places *next;
+
+	switch (button)
+	{
+	case SDL_CONTROLLER_BUTTON_DPAD_UP: if (rows) now.row = (now.row + rows - 1) % rows; break;
+	case SDL_CONTROLLER_BUTTON_DPAD_DOWN: if (rows) now.row = (now.row + 1) % rows; break;
+	case SDL_CONTROLLER_BUTTON_B: back_to_patches(NOTHING, ""); break;
+	case SDL_CONTROLLER_BUTTON_A:
+		if (now.screen == PICK)
+		{
+			browse(now.row - 1);
+			break;
+		}
+		if (!rows)
+			break;
+		/* (the painter looks at the other one) */
+		next = now.places == &browser[0] ? &browser[1] : &browser[0];
+		*next = *now.places;
+		good = up && !now.row ? places_up(next) : places_open(next, now.row - up);
+		if (good)
+		{
+			now.places = next;
+			now.row = 0;
+			give_and_wait();
+		}
+		break;
+	case SDL_CONTROLLER_BUTTON_X:
+		if (now.screen == BROWSE && (now.places->inside || now.places->path[0]))
+			put_file();
+		break;
+	}
+}
+
 static int letter(int row) { return patch_games[row].name[0] | 32; }
 
 /* the first game with another letter, up or down from there, round the ends */
@@ -616,6 +747,8 @@ static void press_patches(int button)
 		{
 			patch_row *one = &sheet.row[now.row];
 
+			if (one->out)
+				break;
 			one->on = !one->on;
 			if (one->on && one->parent >= 0)
 				sheet.row[one->parent].on = 1;
@@ -628,8 +761,17 @@ static void press_patches(int button)
 		else if (sheet.changed)
 			apply_patches();
 		break;
+	case SDL_CONTROLLER_BUTTON_RIGHTSHOULDER:
+		if (now.screen == PATCHES && rows && sheet.row[now.row].link[0])
+			get_file();
+		break;
 	case SDL_CONTROLLER_BUTTON_START:
-		if (now.screen == PATCHES && (!sheet.changed || apply_patches()))
+		if (now.screen == PATCHES && patch_games[now.chosen].update)
+		{
+			now.outcome = WENT_WRONG;
+			strcpy(now.notice, "this is an update, start the game itself n it uses it");
+		}
+		else if (now.screen == PATCHES && (!sheet.changed || apply_patches()))
 		{
 			recomp_xbe_path(&sheet.custom, &sheet.install, sheet.install.on, path);
 			/* (an image without the xbe that starts it) */
@@ -683,6 +825,11 @@ static void press(int button)
 	{
 		if (button == SDL_CONTROLLER_BUTTON_B)
 			now.screen = GAME;
+		return;
+	}
+	if ((now.screen == PICK || now.screen == BROWSE) && button != SDL_CONTROLLER_BUTTON_BACK)
+	{
+		press_getting(button);
 		return;
 	}
 	if ((now.screen == PATCH_LIST || now.screen == PATCHES) && button != SDL_CONTROLLER_BUTTON_BACK)
@@ -756,6 +903,37 @@ static void put_test_games(void)
 }
 #endif
 
+/* L and R go through a long list, faster and faster while they are held. It stops at the ends */
+static void scroll(void)
+{
+	static DWORD since, last;
+	static int way;
+	int rows = now.screen == GAMES ? now.found : now.screen == PATCH_LIST ? now.patch_games : now.screen == PATCHES ? sheet.rows
+		: now.screen == PICK ? got.count + 1 : now.screen == BROWSE ? now.places->rows + (now.places->path[0] != 0) : 0;
+	int left = pad && SDL_GameControllerGetAxis(pad, SDL_CONTROLLER_AXIS_TRIGGERLEFT) > TRIGGER;
+	int right = pad && SDL_GameControllerGetAxis(pad, SDL_CONTROLLER_AXIS_TRIGGERRIGHT) > TRIGGER;
+	DWORD time = GetTickCount();
+	int step;
+
+	if (!rows || left == right)
+	{
+		way = 0;
+		return;
+	}
+	if (way != right - left)
+	{
+		way = right - left;
+		since = time;
+	}
+	else if (time - last < 50)
+		return;
+	last = time;
+	step = time - since < 700 ? 1 : time - since < 1800 ? 3 : 8;
+	now.row += way * step;
+	now.row = now.row < 0 ? 0 : now.row >= rows ? rows - 1 : now.row;
+	now.outcome = NOTHING;
+}
+
 static uint32_t memory_pages(void)
 {
 	MM_STATISTICS memory = { .Length = sizeof(memory) };
@@ -795,6 +973,7 @@ int main(void)
 	{
 		while (running && (button = next_button()) >= 0)
 			press(button);
+		scroll();
 		linking_get(&now.link);
 		compare_versions(0);
 		give();

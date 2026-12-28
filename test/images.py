@@ -142,8 +142,20 @@ def files_of(pieces, start=0):
     """The other way around: {'name': bytes ...} of an image in parts."""
     data = b''.join(sectors_of(piece) for piece in pieces)[start * SECTOR:]
 
+    def look_up(table, name):
+        """The way the console does it: left or right at every name."""
+        at = 0
+        while True:
+            left, right, _, _, _, length = struct.unpack_from('<HHIIBB', table, at * 4)
+            assert at * 4 // SECTOR == (at * 4 + 13 + length) // SECTOR     # no entry in two sectors
+            here = table[at * 4 + 14:at * 4 + 14 + length].decode()
+            if here.upper() == name.upper():
+                return here
+            at = left if name.upper() < here.upper() else right
+            assert at not in (0, 0xFFFF), name
+
     def folder(sector, size):
-        table, found, todo = data[sector * SECTOR:sector * SECTOR + size], {}, [0]
+        table, found, todo = data[sector * SECTOR:sector * SECTOR + size], {}, [0] if size else []
         while todo:
             at = todo.pop() * 4
             left, right, where, length, kind, name = struct.unpack_from('<HHIIBB', table, at)
@@ -152,6 +164,7 @@ def files_of(pieces, start=0):
             todo += [side for side in (left, right) if side]
             found[table[at + 14:at + 14 + name].decode()] = folder(where, length) if kind & 0x10 \
                 else data[where * SECTOR:where * SECTOR + length]
+        assert all(look_up(table, name) == name for name in found)
         return found
     assert data[32 * SECTOR:32 * SECTOR + 20] == b'MICROSOFT*XBOX*MEDIA'
     return folder(*struct.unpack_from('<II', data, 32 * SECTOR + 20))

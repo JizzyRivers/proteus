@@ -6,11 +6,12 @@ going on. test/preview.c makes pictures of them on a pc. */
 #ifndef SCREENS_H
 #define SCREENS_H
 
+#include "extras.h"
 #include "linking.h"
 #include "patches.h"
 #include "recomp.h"
 
-enum { LOOKING, GAMES, GAME, WORKING, ACCOUNT, FEATURES, PATCH_LIST, PATCHES };
+enum { LOOKING, GAMES, GAME, WORKING, ACCOUNT, FEATURES, PATCH_LIST, PATCHES, PICK, BROWSE };
 enum { UNPACK, SET_UP, PLAY_CUSTOM, PLAY_RETAIL, SWITCH, REMOVE, ACTIONS };
 /* how the last thing it did went: he shows it */
 enum { NOTHING, WENT_WELL, WENT_WRONG };
@@ -36,6 +37,10 @@ typedef struct
 	int patches, patch_games, big_memory;
 	const patch_game *patch_game;
 	const patch_sheet *sheet;
+	/* a file for a patch: its name while there is one, what came, and where it goes */
+	char getting[GOT_NAME];
+	const extras_got *got;
+	const places *places;
 	const char *version;
 	char newest[RECOMP_VERSION];	/* of the launcher, "" when this is it */
 } view;

@@ -45,6 +45,10 @@ int image_open(image *disc, const char *path);
 void image_close(image *disc);
 int image_read(image *disc, uint32_t sector, uint32_t count, uint8_t *data);
 
+/* one thing in a folder of the game. path is "" for the main folder, or like
+levels\\one. 0 if there is no such folder. Goes on until found says 0 */
+int image_list(image *disc, const char *path, int (*found)(void *with, const char *name, int folder, uint32_t size), void *with);
+
 /* a file in the game's main folder */
 int image_find(image *disc, const char *name, uint32_t *sector, uint32_t *size);
 
@@ -63,8 +67,12 @@ const char *image_grown_name(const image *disc);
 /* is there a place for an xbe this long? No drive has files of 4 GB */
 int image_fits(image *disc, uint32_t length);
 /* begin, then image_put until all of the xbe is there, then finish. After that
-it is there but not in use; close it and open it again to see it */
-int image_grow(image *disc, const char *name, uint32_t length);
+it is there but not in use; close it and open it again to see it.
+files: a folder on the drive, or 0. All that is in there goes in with the xbe, in
+the same folders, over or next to what the game has */
+int image_grow(image *disc, const char *name, uint32_t length, const char *files);
+/* after opening it again: are all of those files in there, as they are in the folder? */
+int image_has(image *disc, const char *files);
 int image_put(image *disc, const void *data, uint32_t length);
 int image_finish(image *disc);
 int image_switch(image *disc, int custom);
