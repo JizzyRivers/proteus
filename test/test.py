@@ -694,12 +694,13 @@ class Launcher(unittest.TestCase):
     def second(self, crc=None, notes='Apply this patch to "Bond.xbe", not "default.xbe".'):
         """a game with two more xbes, and patches for them written the ways people do"""
         self.bond, self.driving = xbe(150_000, 21), xbe(120_000, 22)
-        self.other = {'bond.xbe': bytes(self.bond), 'Driving.xbe': bytes(self.driving)}
+        # (written like the patches do: linux takes bond.xbe for another file, an xbox does not)
+        self.other = {'Bond.xbe': bytes(self.bond), 'Driving.xbe': bytes(self.driving)}
         self.patched = bytearray(self.game)
         both = [('Default.xbe - fix', *self.swap(5000, 12))]
         self.new_bond, self.new_driving = bytearray(self.bond), bytearray(self.driving)
         self.new_driving[7000:7012] = b'driving here'
-        both.append(('[Apply only to "driving.xbe"] fix [-]', self.driving[7000:7012].hex(), b'driving here'.hex()))
+        both.append(('[Apply only to "Driving.xbe"] fix [-]', self.driving[7000:7012].hex(), b'driving here'.hex()))
         self.new_bond[30000:30004] = b'fast'
         only = [('60 fps', '0x7530:' + b'fast'.hex())]
         self.put_patches(self.jmp(only, crc or zlib.crc32(self.bond), kind='Misc', notes=notes), self.jmp(both, kind='480i Fix'))
@@ -711,7 +712,7 @@ class Launcher(unittest.TestCase):
         before = self.tree(self.folder)
         lines = self.patches('0')
         self.assertIn('rows 2 other 0 unsure 0 state 1 on 0 changed 0', lines[2])
-        self.assertEqual(lines[3:], ['[ ] 480i Fix|somebody|goes in default.xbe + driving.xbe', '[ ] 60 fps|somebody|goes in Bond.xbe'])
+        self.assertEqual(lines[3:], ['[ ] 480i Fix|somebody|goes in default.xbe + Driving.xbe', '[ ] 60 fps|somebody|goes in Bond.xbe'])
         self.assertIn('after 0', self.patches('0', '11')[5])
         want = {'default.xbe': bytes(self.patched), 'default-original.xbe': bytes(self.game), 'bond.xbe': bytes(self.new_bond),
                 'bond-original.xbe': bytes(self.bond), 'driving.xbe': bytes(self.new_driving), 'driving-original.xbe': bytes(self.driving)}
@@ -730,9 +731,9 @@ class Launcher(unittest.TestCase):
         self.assertEqual([line[:3] for line in lines[3:]], ['[ ]', '[x]'])
         self.assertTrue(self.patches()[1].split('|')[2] == '1')
         # somebody puts another one over it: that is theirs, and nothing of it gets lost
-        (self.folder / 'bond.xbe').write_bytes(b'XBEH' + bytes(5000))
+        (self.folder / 'Bond.xbe').write_bytes(b'XBEH' + bytes(5000))
         self.assertIn('rows 1 other 1', self.patches('0')[2])
-        (self.folder / 'bond.xbe').write_bytes(self.new_bond)
+        (self.folder / 'Bond.xbe').write_bytes(self.new_bond)
         self.assertIn('after 0', self.patches('0', '00')[5])
         self.assertEqual({name.lower(): data for name, data in self.tree(self.folder).items()}, {name.lower(): data for name, data in before.items()})
 
@@ -753,9 +754,9 @@ class Launcher(unittest.TestCase):
                     (self.folder / f'A Game (USA){number}.{kind}').write_bytes(images.cci(piece) if kind == 'cci' else piece)
                 before = self.tree(self.folder)
                 # (a file of the player's with the same name: the patched one goes first)
-                self.write_tree(self.folder / 'proteus-files', {'bond.xbe': b'?', 'more.ini': b'x'})
-                for rows, new in (('11', {'default.xbe': self.patched, 'bond.xbe': self.new_bond, 'Driving.xbe': self.new_driving}),
-                                  ('01', {'default.xbe': self.game, 'bond.xbe': self.new_bond, 'Driving.xbe': self.driving})):
+                self.write_tree(self.folder / 'proteus-files', {'Bond.xbe': b'?', 'more.ini': b'x'})
+                for rows, new in (('11', {'default.xbe': self.patched, 'Bond.xbe': self.new_bond, 'Driving.xbe': self.new_driving}),
+                                  ('01', {'default.xbe': self.game, 'Bond.xbe': self.new_bond, 'Driving.xbe': self.driving})):
                     self.assertIn('after 0', self.patches('0', rows)[5])
                     want = self.merged(self.inside, {'more.ini': b'x', **{name: bytes(one) for name, one in new.items()}})
                     self.assertEqual(images.files_of(self.images(), 0), want)
