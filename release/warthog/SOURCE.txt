@@ -1,7 +1,0 @@
-warthog-build.xbe is the default.xbe of this build, not changed:
-https://github.com/ChupathingyCE/warthog-xbox/releases/tag/test-20261226
-
-its GPL-3.0-or-later (LICENSE in this folder). the source is here:
-https://github.com/ChupathingyCE/warthog-xbox/tree/d618b1b371afded5d79c42d96fb6736732bb6aff
-
-no game files in it, the maps come from ur own halo
