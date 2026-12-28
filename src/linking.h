@@ -1,0 +1,32 @@
+/* SPDX-License-Identifier: BSD-2-Clause OR CC0-1.0
+
+LINKING.H: links this Xbox to its owner's account on xboxhomebrew.store. It
+does its work in a thread of its own; main.c draws what it says here. */
+
+#ifndef LINKING_H
+#define LINKING_H
+
+enum
+{
+	LINKING_IDLE,      /* user: whose Xbox it is, "" if it is not linked */
+	LINKING_BUSY,      /* words: what it is doing */
+	LINKING_CODE,      /* code: to type in on the website */
+	LINKING_FAILED     /* words: why */
+};
+
+typedef struct linking_state
+{
+	int step;
+	char user[64], code[8], words[80];
+} linking_state;
+
+/* reads who it is linked to, from E: */
+void linking_look(void);
+void linking_start(void);
+/* it goes back to LINKING_IDLE, a moment later */
+void linking_stop(void);
+void linking_get(linking_state *state);
+/* before another xbe is started: the network card has to stop writing to memory */
+void linking_shut_down(void);
+
+#endif

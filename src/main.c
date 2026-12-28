@@ -7,6 +7,7 @@ Built with TEST_GAME (build.sh test) it first puts the made-up games from
 test/testgame on E:, so all of it can be tried without a real game. */
 
 #include "font8x8_basic.h"
+#include "linking.h"
 #include "recomp.h"
 
 #include <SDL.h>
@@ -29,7 +30,7 @@ enum
 	ROWS = 7
 };
 
-enum { GAMES, GAME };
+enum { GAMES, GAME, ACCOUNT };
 enum { UNPACK, SET_UP, PLAY_CUSTOM, PLAY_RETAIL, REMOVE, ACTIONS };
 
 /* what it found the last time (cannot be written on a disc: then it looks every time) */
@@ -241,7 +242,8 @@ static void draw_games(void)
 		snprintf(line, sizeof(line), "%d recomp%s could not be read", bad, bad == 1 ? "" : "s");
 		text(LEFT, 402, WARN, SMALL, line);
 	}
-	prompts(found ? "A  open     X  look again     BACK  dashboard" : "X  look inside every image (slow)     BACK  dashboard");
+	prompts(found ? "A  open    X  look again    Y  account    BACK  dashboard" :
+		"X  look inside images    Y  account    BACK  dashboard");
 	end_frame();
 }
 
@@ -312,6 +314,52 @@ static void draw_game(void)
 	end_frame();
 }
 
+/* linking.c does the work */
+static void draw_account(void)
+{
+	linking_state link;
+	char line[80];
+
+	linking_get(&link);
+	begin_frame();
+	heading();
+	text(LEFT, 88, TEXT, BIG, "XBOXHOMEBREW ACCOUNT");
+	switch (link.step)
+	{
+	case LINKING_CODE:
+		text(LEFT, 136, TEXT, SMALL, "on your phone or pc go to");
+		text(LEFT, 162, TITLE, BIG, "xboxhomebrew.store/account");
+		text(LEFT, 206, TEXT, SMALL, "sign in, and type this in:");
+		pb_fill(LEFT, 232, 188, 48, PANEL);
+		snprintf(line, sizeof(line), "%.3s %s", link.code, link.code + 3);
+		text(LEFT + 32, 244, TEXT, BIG, line);
+		text(LEFT, 300, DIM, SMALL, "waiting for you. the code is good for ten minutes");
+		prompts("B  stop");
+		break;
+	case LINKING_BUSY:
+		text(LEFT, 136, DIM, SMALL, link.words);
+		prompts("B  stop");
+		break;
+	default:
+		if (link.user[0])
+		{
+			snprintf(line, sizeof(line), "this xbox is linked to %.34s", link.user);
+			text(LEFT, 136, GOOD, SMALL, line);
+			text(LEFT, 162, TEXT, SMALL, "custom maps you send in from a game are under your name.");
+			text(LEFT, 184, DIM, SMALL, "unlink it on xboxhomebrew.store/account");
+		}
+		else
+		{
+			text(LEFT, 136, TEXT, SMALL, "link this xbox and custom maps you send in from a game");
+			text(LEFT, 158, TEXT, SMALL, "are under your name. once, for every game that has it.");
+		}
+		if (link.step == LINKING_FAILED)
+			text(LEFT, 336, WARN, SMALL, link.words);
+		prompts(link.user[0] ? "A  link to another account     B  back" : "A  link this xbox     B  back");
+	}
+	end_frame();
+}
+
 /* ---------- doing */
 
 /* 0 what it found the last time, if that is any good; 1 look; 2 look inside
@@ -366,6 +414,7 @@ static void start(int custom)
 	begin_frame();
 	end_frame();
 	pb_kill();
+	linking_shut_down();
 	XLaunchXBE(device);
 	XReboot();
 }
@@ -450,9 +499,30 @@ static void choose(int action)
 	list_actions();
 }
 
+static void press_account(int button)
+{
+	linking_state link;
+	int busy;
+
+	linking_get(&link);
+	busy = link.step == LINKING_BUSY || link.step == LINKING_CODE;
+	if (button == SDL_CONTROLLER_BUTTON_A && !busy)
+		linking_start();
+	else if (button == SDL_CONTROLLER_BUTTON_B && busy)
+		linking_stop();
+	else if (button == SDL_CONTROLLER_BUTTON_B)
+		screen = GAMES;
+}
+
 static void press(int button)
 {
 	int rows = screen == GAMES ? found : action_count;
+
+	if (screen == ACCOUNT && button != SDL_CONTROLLER_BUTTON_BACK)
+	{
+		press_account(button);
+		return;
+	}
 
 	switch (button)
 	{
@@ -460,6 +530,7 @@ static void press(int button)
 	case SDL_CONTROLLER_BUTTON_DPAD_DOWN: if (rows) row = (row + 1) % rows; break;
 	case SDL_CONTROLLER_BUTTON_BACK: running = 0; break;
 	case SDL_CONTROLLER_BUTTON_X: if (screen == GAMES) look(found ? 1 : 2); break;
+	case SDL_CONTROLLER_BUTTON_Y: if (screen == GAMES) screen = ACCOUNT; break;
 	case SDL_CONTROLLER_BUTTON_B:
 		if (screen == GAME)
 		{
@@ -526,6 +597,7 @@ int main(void)
 #ifdef TEST_GAME
 	put_test_games();
 #endif
+	linking_look();
 	look(0);
 	if (found == 1)
 		open_game(0);
@@ -538,10 +610,13 @@ int main(void)
 			press(button);
 		if (screen == GAMES)
 			draw_games();
+		else if (screen == ACCOUNT)
+			draw_account();
 		else
 			draw_game();
 	}
 	pb_kill();
+	linking_shut_down();
 	XReboot();
 	return 0;
 }

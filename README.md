@@ -25,6 +25,10 @@ ur own `default.xbe` never gets touched. **remove** deletes the custom one n ur 
 
 rips with a changed region, media flag or signature still work. if the xbe was modded some other way it says not supported n shows a code u can send whoever makes the recomp
 
+## ur account
+
+press **Y** n it shows 6 letters, type em in at [xboxhomebrew.store/account](https://xboxhomebrew.store/account/). then custom maps u send in from a game are under ur name. once, for every game that has it. wat it does: [LINKING.md](https://github.com/JizzyRivers/xboxgames-online/blob/link/LINKING.md)
+
 ## try it
 
 ```
