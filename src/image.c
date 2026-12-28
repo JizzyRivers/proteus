@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: BSD-2-Clause OR CC0-1.0 */
 
 #include "image.h"
+#include "sha256.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -44,15 +45,15 @@ static int kind_of(const char *name)
 
 int image_name(const char *name) { return kind_of(name) != 0; }
 
-static int open_part(image_part *part, const char *path)
+static int open_part(image_part *part, const char *path, int change)
 {
 	uint8_t header[32];
 	uint32_t size;
 
 	memset(part, 0, sizeof(*part));
-	if (!(part->from = file_open(path)))
+	if (!(part->from = change ? file_change(path) : file_open(path)))
 		return 0;
-	size = file_size(part->from);
+	size = part->size = file_size(part->from);
 	if (size >= 32 && file_read(part->from, header, 32) && !memcmp(header, "CCIM", 4))
 	{
 		uint64_t length = number(header + 8) | (uint64_t)number(header + 12) << 32;
@@ -73,7 +74,9 @@ static int open_part(image_part *part, const char *path)
 	return 0;
 }
 
-int image_open(image *disc, const char *path)
+static void find_note(image *disc);
+
+static int open_all(image *disc, const char *path, int change)
 {
 	static const uint32_t starts[2] = { 0, WHOLE_DISC };
 	char name[PATH_SIZE];
@@ -90,7 +93,7 @@ int image_open(image *disc, const char *path)
 		name[strlen(name) - 5] = kind == 2 ? (char)('1' + disc->parts) : name[strlen(name) - 5];
 		if (disc->parts && !file_exists(name))
 			break;
-		if (!open_part(&disc->part[disc->parts], name))
+		if (!open_part(&disc->part[disc->parts], name, change))
 		{
 			image_close(disc);
 			return 0;
@@ -106,12 +109,16 @@ int image_open(image *disc, const char *path)
 		{
 			disc->root = number(volume + 20);
 			disc->root_size = number(volume + 24);
+			find_note(disc);
 			return 1;
 		}
 	}
 	image_close(disc);
 	return 0;
 }
+
+int image_open(image *disc, const char *path) { return open_all(disc, path, 0); }
+int image_change(image *disc, const char *path) { return open_all(disc, path, 1); }
 
 void image_close(image *disc)
 {
@@ -260,7 +267,7 @@ int image_read(image *disc, uint32_t sector, uint32_t count, uint8_t *data)
 
 typedef struct
 {
-	uint32_t sector, size;
+	uint32_t sector, size, place;
 	int folder;
 	char name[256];
 } entry;
@@ -325,6 +332,7 @@ static int folder_entry(folder *in, entry *out)
 			if (side && side != 0xFFFF)
 				in->todo[in->waiting++] = (uint16_t)side;
 		}
+		out->place = place * 4;
 		out->sector = number(at + 4);
 		out->size = number(at + 8);
 		out->folder = at[12] & FOLDER;
@@ -358,6 +366,442 @@ int image_find(image *disc, const char *name, uint32_t *sector, uint32_t *size)
 	}
 	folder_close(&in);
 	return found;
+}
+
+/* ---------- another default.xbe, at the end of the image */
+
+/* the note: three sectors. The second is how the volume sector is stored when
+the game is as it was, the third how it is with the other xbe */
+enum
+{
+	NOTE = 3 * SECTOR, NOTE_NAME = 8, NOTE_SIZE = 48, NOTE_ROOT = 52, NOTE_CUSTOM = 56,
+	NOTE_BLOCK = 60, NOTE_LENGTH = 64, NOTE_HEADER = 68, NOTE_AT = 100, NOTE_HASH = 2016,
+	TAIL = 16,
+	BIGGEST = 0xFFFF0000u		/* a file on the console's drive ends before 4 GB */
+};
+static const char magic[8] = { 'P', 'R', 'O', 'T', 'E', 'U', 'S', '1' };
+
+static void set_number(uint8_t *to, uint32_t value)
+{
+	int i;
+
+	for (i = 0; i < 4; i++)
+		to[i] = (uint8_t)(value >> i * 8);
+}
+
+static uint32_t sectors_for(uint32_t length) { return length / SECTOR + (length % SECTOR != 0); }
+
+static void note_hash(const uint8_t *note, uint8_t digest[32])
+{
+	sha256 hash;
+
+	sha256_begin(&hash);
+	sha256_add(&hash, note, NOTE_HASH);
+	sha256_add(&hash, note + SECTOR, NOTE - SECTOR);
+	sha256_end(&hash, digest);
+}
+
+static int read_note(image *disc, uint64_t at)
+{
+	const image_part *last = &disc->part[disc->parts - 1];
+	uint8_t digest[32];
+
+	if (at + NOTE > last->size || !file_seek(last->from, at) || !file_read(last->from, disc->note, NOTE)
+		|| memcmp(disc->note, magic, 8) || number(disc->note + NOTE_AT) != at)
+		return 0;
+	note_hash(disc->note, digest);
+	return !memcmp(digest, disc->note + NOTE_HASH, 32) && number(disc->note + NOTE_SIZE) <= at
+		&& number(disc->note + NOTE_LENGTH) <= SECTOR && !disc->note[NOTE_NAME + GROWN_NAME - 1];
+}
+
+static void find_note(image *disc)
+{
+	const image_part *last = &disc->part[disc->parts - 1];
+	uint8_t tail[TAIL], header[32];
+	uint32_t index;
+	int whole;
+
+	disc->grown = disc->on = disc->left_over = 0;
+	whole = last->size > NOTE + TAIL && file_seek(last->from, last->size - TAIL)
+		&& file_read(last->from, tail, TAIL) && !memcmp(tail, magic, 8)
+		&& read_note(disc, number(tail + 8));
+	if (whole && last->index)
+	{
+		if (!file_seek(last->from, 0) || !file_read(last->from, header, 32))
+			return;
+		whole = memcmp(header, disc->note + NOTE_HEADER, 32) != 0;
+		disc->left_over = !whole;
+	}
+	else if (!whole && last->index)
+	{
+		/* the end did not get there, but the note is the first that did */
+		index = (uint32_t)last->index;
+		disc->left_over = read_note(disc, (uint64_t)index + (uint64_t)sectors_for((last->sectors + 1) * 4) * SECTOR);
+	}
+	if (!whole || (disc->root != number(disc->note + NOTE_ROOT) && disc->root != number(disc->note + NOTE_CUSTOM)))
+		return;
+	disc->grown = 1;
+	disc->on = disc->root == number(disc->note + NOTE_CUSTOM);
+}
+
+const char *image_grown_name(const image *disc)
+{
+	return disc->grown ? (const char *)disc->note + NOTE_NAME : "";
+}
+
+void image_look(image *disc, int custom)
+{
+	if (disc->grown)
+		disc->root = number(disc->note + (custom ? NOTE_CUSTOM : NOTE_ROOT));
+}
+
+/* ---------- a sector in exactly as many bytes as it had: the ones behind it
+stay where they are */
+
+static uint32_t add_count(uint8_t *to, uint32_t at, uint32_t count)
+{
+	for (; count >= 255; count -= 255)
+		to[at++] = 255;
+	to[at++] = (uint8_t)count;
+	return at;
+}
+
+/* one lz4 block. The first so many bytes are not looked for elsewhere, so more
+of them makes it longer. 0 when it does not fit in room */
+static uint32_t pack_lz4(const uint8_t *from, uint32_t plain, uint8_t *to, uint32_t room)
+{
+	uint32_t at = plain, done = 0, out = 0, best, back, i, length, count;
+
+	for (;;)
+	{
+		/* the format wants the last match to begin 12 bytes before the end, and the last 5 plain */
+		best = back = 0;
+		for (; at + 12 <= SECTOR; at++)
+		{
+			for (i = 1; i <= at; i++)
+			{
+				for (length = 0; at + length < SECTOR - 5 && from[at + length] == from[at + length - i]; length++)
+					;
+				if (length > best)
+				{
+					best = length;
+					back = i;
+				}
+			}
+			if (best >= 4)
+				break;
+			best = 0;
+		}
+		if (!best)
+			at = SECTOR;
+		count = at - done;
+		if (out + 1 + count + count / 255 + 1 + 2 + best / 255 + 1 > room)
+			return 0;
+		to[out++] = (uint8_t)((count < 15 ? count : 15) << 4 | (!best ? 0 : best - 4 < 15 ? best - 4 : 15));
+		if (count >= 15)
+			out = add_count(to, out, count - 15);
+		memcpy(to + out, from + done, count);
+		out += count;
+		if (!best)
+			return out;
+		to[out++] = (uint8_t)back;
+		to[out++] = (uint8_t)(back >> 8);
+		if (best - 4 >= 15)
+			out = add_count(to, out, best - 4 - 15);
+		at += best;
+		done = at;
+	}
+}
+
+/* old: the block there is now, length bytes. made: the same length, for sector */
+static int same_length(const uint8_t *old, uint32_t length, int packed, const uint8_t *sector,
+	const uint8_t *was, uint8_t *made)
+{
+	static uint8_t block[SECTOR + 64], test[SECTOR];
+	uint32_t i, j, plain, size, pad;
+
+	if (!packed)
+	{
+		memcpy(made, sector, SECTOR);
+		return length == SECTOR;
+	}
+	/* mostly the four bytes are just there as they are */
+	for (i = 1; i + 4 <= length; i++)
+	{
+		if (memcmp(old + i, was + 20, 4))
+			continue;
+		memcpy(made, old, length);
+		for (j = 0; j < 4; j++)
+			made[i + j] = sector[20 + j];
+		if (unpack_lz4(made + 1, length - 1 - made[0], test) && !memcmp(test, sector, SECTOR))
+			return 1;
+	}
+	for (plain = 0; plain < 512; plain++)
+	{
+		size = pack_lz4(sector, plain, block, sizeof(block));
+		if (!size || size + 1 > length || length - 1 - size > 3)
+			continue;
+		pad = length - 1 - size;
+		memset(made, 0, length);
+		made[0] = (uint8_t)pad;
+		memcpy(made + 1, block, size);
+		return unpack_lz4(made + 1, size, test) && !memcmp(test, sector, SECTOR);
+	}
+	return 0;
+}
+
+/* ---------- where everything goes */
+
+typedef struct
+{
+	uint32_t size, index, sectors;		/* of the last part, as the player had it */
+	uint32_t at, first, table, count, new_index, end;
+	uint32_t root, xbe;
+	uint32_t block_at, block_length;
+	uint8_t header[32], block[2][SECTOR];
+} plan;
+
+static int make_plan(image *disc, uint32_t length, plan *to)
+{
+	const image_part *last = &disc->part[disc->parts - 1], *first = &disc->part[0];
+	uint8_t pair[8], volume[SECTOR], other[SECTOR];
+	uint64_t end, count;
+	uint32_t before = 0, i, sector;
+	int packed = 0;
+
+	to->size = disc->grown || disc->left_over ? number(disc->note + NOTE_SIZE) : last->size;
+	to->index = (uint32_t)last->index;
+	to->sectors = last->sectors;
+	memset(to->header, 0, 32);
+	if (to->index)
+	{
+		if (disc->grown)
+			memcpy(to->header, disc->note + NOTE_HEADER, 32);
+		else if (!file_seek(last->from, 0) || !file_read(last->from, to->header, 32))
+			return 0;
+		to->index = number(to->header + 16);
+		to->sectors = (uint32_t)((number(to->header + 8) | (uint64_t)number(to->header + 12) << 32) / SECTOR);
+	}
+	for (i = 0; i + 1 < (uint32_t)disc->parts; i++)
+		before += disc->part[i].sectors;
+	/* the old index gets sectors of its own that nobody reads, in the usual
+	size: Cerbios stops at one that is as big as all of it */
+	count = sectors_for(to->size - to->index);
+	to->first = to->index ? to->sectors + (uint32_t)count : (uint32_t)count;
+	to->table = to->first + NOTE / SECTOR;
+	to->count = NOTE / SECTOR + sectors_for(disc->root_size) + sectors_for(length);
+	end = to->index + count * SECTOR;
+	if (end + (uint64_t)to->count * SECTOR > BIGGEST)
+		return 0;
+	to->at = (uint32_t)end;
+	to->new_index = to->at + to->count * SECTOR;
+	end = to->new_index + (to->index ? ((uint64_t)to->first + to->count + 1) * 4 : 0) + TAIL;
+	if (end > BIGGEST || before + to->table < disc->start)
+		return 0;
+	to->end = (uint32_t)end;
+	to->root = before + to->table - disc->start;
+	to->xbe = to->root + sectors_for(disc->root_size);
+
+	/* the volume sector, as it is stored */
+	if (disc->grown)
+	{
+		to->block_at = number(disc->note + NOTE_BLOCK);
+		to->block_length = number(disc->note + NOTE_LENGTH);
+		memcpy(to->block[0], disc->note + SECTOR, SECTOR);
+	}
+	else
+	{
+		sector = disc->start + VOLUME;
+		if (sector >= first->sectors)
+			return 0;
+		to->block_at = sector * SECTOR;
+		to->block_length = SECTOR;
+		if (first->index)
+		{
+			if (!file_seek(first->from, first->index + (uint64_t)sector * 4) || !file_read(first->from, pair, 8))
+				return 0;
+			packed = pair[3] >> 7;
+			to->block_at = (number(pair) & 0x7FFFFFFF) << 2;
+			to->block_length = ((number(pair + 4) & 0x7FFFFFFF) << 2) - to->block_at;
+		}
+		memset(to->block[0], 0, SECTOR);
+		if (to->block_length < 8 || to->block_length > SECTOR
+			|| !file_seek(first->from, to->block_at) || !file_read(first->from, to->block[0], to->block_length))
+			return 0;
+	}
+	if (disc->grown)
+		packed = to->block_length != SECTOR;
+	if (!packed)
+		memcpy(volume, to->block[0], SECTOR);
+	else if (to->block[0][0] > 3 || to->block_length < 2u + to->block[0][0]
+		|| !unpack_lz4(to->block[0] + 1, to->block_length - 1 - to->block[0][0], volume))
+		return 0;
+	memcpy(other, volume, SECTOR);
+	set_number(other + 20, to->root);
+	memset(to->block[1], 0, SECTOR);
+	return same_length(to->block[0], to->block_length, packed, other, volume, to->block[1]);
+}
+
+int image_fits(image *disc, uint32_t length)
+{
+	static plan where;
+
+	return make_plan(disc, length, &where);
+}
+
+/* ---------- doing it */
+
+int image_put(image *disc, const void *data, uint32_t length)
+{
+	file to = disc->part[disc->parts - 1].from;
+
+	/* (the game is read from the same file in between) */
+	if (!file_seek(to, disc->put) || !file_write(to, data, length))
+		return 0;
+	disc->put += length;
+	return 1;
+}
+
+static int put_nothing(image *disc, uint32_t length)
+{
+	static const uint8_t nothing[SECTOR];
+
+	return length < SECTOR && (!length || image_put(disc, nothing, length));
+}
+
+int image_grow(image *disc, const char *name, uint32_t length)
+{
+	static plan where;
+	folder in;
+	entry one;
+	uint32_t custom;
+	int found = 0, good;
+
+	if (disc->grown || disc->left_over || strlen(name) >= GROWN_NAME || !make_plan(disc, length, &where))
+		return 0;
+	memset(disc->note, 0, NOTE);
+	memcpy(disc->note, magic, 8);
+	strcpy((char *)disc->note + NOTE_NAME, name);
+	set_number(disc->note + NOTE_SIZE, where.size);
+	set_number(disc->note + NOTE_ROOT, disc->root);
+	set_number(disc->note + NOTE_CUSTOM, where.root);
+	set_number(disc->note + NOTE_BLOCK, where.block_at);
+	set_number(disc->note + NOTE_LENGTH, where.block_length);
+	memcpy(disc->note + NOTE_HEADER, where.header, 32);
+	set_number(disc->note + NOTE_AT, where.at);
+	memcpy(disc->note + SECTOR, where.block, 2 * SECTOR);
+	note_hash(disc->note, disc->note + NOTE_HASH);
+
+	if (!folder_open(disc, disc->root, disc->root_size, &in))
+		return 0;
+	while (!found && folder_entry(&in, &one) > 0)
+		found = !one.folder && same(one.name, "default.xbe");
+	custom = sectors_for(disc->root_size) * SECTOR;
+	if (found)
+	{
+		set_number(in.table + one.place + 4, where.xbe);
+		set_number(in.table + one.place + 8, length);
+		/* from here on there is something to clean up */
+		disc->left_over = 1;
+		disc->put = where.size;
+	}
+	good = found && put_nothing(disc, where.at - where.size) && image_put(disc, disc->note, NOTE)
+		&& file_flush(disc->part[disc->parts - 1].from) && image_put(disc, in.table, custom);
+	folder_close(&in);
+	return good;
+}
+
+int image_finish(image *disc)
+{
+	image_part *last = &disc->part[disc->parts - 1];
+	uint32_t first, at = number(disc->note + NOTE_AT), index = 0, count, i, j, new_index;
+	uint64_t size;
+	uint8_t header[32], tail[TAIL] = { 0 };
+
+	if (!disc->left_over || !put_nothing(disc, (SECTOR - (uint32_t)(disc->put - at) % SECTOR) % SECTOR))
+		return 0;
+	new_index = (uint32_t)disc->put;
+	if (last->index)
+	{
+		index = (uint32_t)last->index;
+		first = last->sectors;
+		/* the old one, without its end */
+		for (i = 0; i < first; i += count)
+		{
+			count = first - i < sizeof(disc->data) / 4 ? first - i : sizeof(disc->data) / 4;
+			if (!file_seek(last->from, index + (uint64_t)i * 4) || !file_read(last->from, disc->data, count * 4)
+				|| !image_put(disc, disc->data, count * 4))
+				return 0;
+		}
+		/* and what came after it: no sector of that is packed */
+		size = (uint64_t)(new_index - index) / SECTOR + 1;
+		for (i = 0; i < size; i += count)
+		{
+			count = size - i < sizeof(disc->data) / 4 ? (uint32_t)size - i : sizeof(disc->data) / 4;
+			for (j = 0; j < count; j++)
+				set_number(disc->data + j * 4, (index + (i + j) * SECTOR) >> 2);
+			if (!image_put(disc, disc->data, count * 4))
+				return 0;
+		}
+		memcpy(header, disc->note + NOTE_HEADER, 32);
+		size = (first + size - 1) * SECTOR;
+		set_number(header + 8, (uint32_t)size);
+		set_number(header + 12, (uint32_t)(size >> 32));
+		set_number(header + 16, new_index);
+		set_number(header + 20, 0);
+	}
+	memcpy(tail, magic, 8);
+	set_number(tail + 8, at);
+	if (!image_put(disc, tail, TAIL) || !file_flush(last->from))
+		return 0;
+	return !last->index || (file_seek(last->from, 0) && file_write(last->from, header, 32)
+		&& file_flush(last->from));
+}
+
+/* only the bytes that are different: four, nearly always */
+int image_switch(image *disc, int custom)
+{
+	const uint8_t *now = disc->note + (disc->on ? 2 : 1) * SECTOR, *then = disc->note + (custom ? 2 : 1) * SECTOR;
+	uint32_t from = 0, to = number(disc->note + NOTE_LENGTH);
+	file first = disc->part[0].from;
+
+	if (!disc->grown)
+		return 0;
+	if (disc->on == !!custom)
+		return 1;
+	while (from < to && now[from] == then[from])
+		from++;
+	while (to > from && now[to - 1] == then[to - 1])
+		to--;
+	if (!file_seek(first, number(disc->note + NOTE_BLOCK) + (uint64_t)from)
+		|| !file_write(first, then + from, to - from) || !file_flush(first))
+		return 0;
+	disc->on = !!custom;
+	image_look(disc, custom);
+	return 1;
+}
+
+int image_shrink(image *disc)
+{
+	image_part *last = &disc->part[disc->parts - 1];
+	uint8_t header[32];
+
+	if (!disc->grown && !disc->left_over)
+		return 1;
+	if (disc->grown && !image_switch(disc, 0))
+		return 0;
+	if (last->index)
+	{
+		if (!file_seek(last->from, 0) || !file_read(last->from, header, 32))
+			return 0;
+		if (memcmp(header, disc->note + NOTE_HEADER, 32) && (!file_seek(last->from, 0)
+			|| !file_write(last->from, disc->note + NOTE_HEADER, 32) || !file_flush(last->from)))
+			return 0;
+	}
+	if (!file_cut(last->from, number(disc->note + NOTE_SIZE)) || !file_flush(last->from))
+		return 0;
+	disc->grown = disc->left_over = 0;
+	return 1;
 }
 
 static int add_room(image *disc, uint32_t sector, uint32_t size, int depth, uint64_t *room)

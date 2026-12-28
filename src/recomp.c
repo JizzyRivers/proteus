@@ -60,28 +60,38 @@ typedef struct
 	uint32_t sector, size;
 } source;
 
-static int open_source(source *game, const char *folder, const char *image_file, const char *name)
+static image disc;
+
+/* In an image: the player's own default.xbe, or with custom the one that was
+added. change: to write in it */
+static int open_inside(source *game, const char *folder, const char *image_file, int custom, int change)
 {
-	static image disc;
 	char path[PATH_SIZE];
 
 	memset(game, 0, sizeof(*game));
-	if (!join(path, folder, image_file[0] ? image_file : name))
+	if (!join(path, folder, image_file) || !(change ? image_change(&disc, path) : image_open(&disc, path)))
 		return 0;
-	if (!image_file[0])
+	image_look(&disc, custom);
+	if (image_find(&disc, "default.xbe", &game->sector, &game->size) && game->size && game->size <= LONGEST)
 	{
-		if (!(game->from = file_open(path)))
-			return 0;
-		game->size = file_size(game->from);
+		game->disc = &disc;
 		return 1;
 	}
-	if (!image_open(&disc, path))
-		return 0;
-	game->disc = &disc;
-	if (image_find(&disc, name, &game->sector, &game->size))
-		return 1;
 	image_close(&disc);
 	return 0;
+}
+
+static int open_source(source *game, const char *folder, const char *image_file, const char *name)
+{
+	char path[PATH_SIZE];
+
+	if (image_file[0])
+		return open_inside(game, folder, image_file, 0, 0);
+	memset(game, 0, sizeof(*game));
+	if (!join(path, folder, name) || !(game->from = file_open(path)))
+		return 0;
+	game->size = file_size(game->from);
+	return 1;
 }
 
 static void close_source(source *game)
@@ -347,7 +357,7 @@ static uint32_t xbe_title(source *game)
 
 void recomp_xbe_path(const recomp *list, const recomp_install *install, int custom, char *path)
 {
-	const char *name = custom ? install->on ? "default.xbe" : list[install->recomp].file
+	const char *name = install->image[0] ? "default.xbe" : custom ? install->on ? "default.xbe" : list[install->recomp].file
 		: install->away ? RECOMP_ORIGINAL : "default.xbe";
 
 	if (!join(path, install->folder, name))
@@ -405,6 +415,23 @@ static void see_names(const recomp *list, recomp_install *install, int away, con
 	install->on = away && same_word(name, list[install->recomp].file);
 }
 
+/* the custom version in an image, as far as there is one. game is the image, and
+looks at the custom one after this */
+static int check_inside(const recomp *mine, recomp_install *install, source *game, progress_call progress)
+{
+	const recomp_patch *patch = &mine->patch[install->patch];
+	uint8_t digest[32];
+
+	if (!same_word(image_grown_name(game->disc), mine->file))
+		return image_fits(game->disc, patch->result_size) ? INSTALL_RETAIL : INSTALL_PACKED;
+	install->on = install->away;
+	image_look(game->disc, 1);
+	return image_find(game->disc, "default.xbe", &game->sector, &game->size)
+		&& game->size == patch->result_size
+		&& hash_source(game, 0, digest, progress, "checking the custom version")
+		&& !memcmp(digest, patch->result_hash, 32) ? INSTALL_READY : INSTALL_OLD;
+}
+
 static int check(const recomp *list, recomp_install *install, source *game, progress_call progress)
 {
 	const recomp *mine = &list[install->recomp];
@@ -414,6 +441,8 @@ static int check(const recomp *list, recomp_install *install, source *game, prog
 
 	install->state = INSTALL_UNKNOWN;
 	install->patch = -1;
+	if (install->image[0])
+		install->away = game->disc->on;
 	for (i = 0; i < mine->patches; i++)
 	{
 		/* a complete xbe goes with any version of the game, but never with
@@ -440,7 +469,7 @@ static int check(const recomp *list, recomp_install *install, source *game, prog
 		return install->state;
 	}
 	if (install->image[0])
-		return install->state = INSTALL_PACKED;
+		return install->state = check_inside(mine, install, game, progress);
 	install->state = INSTALL_RETAIL;
 	recomp_xbe_path(list, install, 1, path);
 	if (file_exists(path))
@@ -478,6 +507,7 @@ static int look_at(const recomp *list, int count, const char *folder, const char
 	source game;
 	uint32_t title;
 	char name[RECOMP_FILE];
+	uint32_t sector, length;
 	int i, j, away;
 
 	if (strlen(image_file) >= sizeof(installs->image))
@@ -488,6 +518,8 @@ static int look_at(const recomp *list, int count, const char *folder, const char
 	if (!open_source(&game, folder, image_file, away ? RECOMP_ORIGINAL : "default.xbe"))
 		return found;
 	title = xbe_title(&game);
+	sector = game.sector;
+	length = game.size;
 	for (i = 0; title && i < count && found < size; i++)
 	{
 		for (j = 0; j < list[i].patches && list[i].patch[j].title != title; j++)
@@ -499,8 +531,10 @@ static int look_at(const recomp *list, int count, const char *folder, const char
 		strcpy(installs[found].folder, folder);
 		strcpy(installs[found].image, image_file);
 		see_names(list, &installs[found], away, name);
-		if (game.from)
-			file_seek(game.from, 0);
+		if (game.disc)
+			image_look(game.disc, 0);
+		game.sector = sector;
+		game.size = length;
 		check(list, &installs[found], &game, progress);
 		found++;
 	}
@@ -623,7 +657,7 @@ then <folder>|<image> for each */
 
 static void titles_line(const recomp *list, int count, char *line, int size)
 {
-	int i, j, length = snprintf(line, size, "RCF1");
+	int i, j, length = snprintf(line, size, "RCF2");
 
 	for (i = 0; i < count; i++)
 		for (j = 0; j < list[i].patches && length < size; j++)
@@ -776,7 +810,19 @@ static int apply_edits(edits *todo, uint8_t *data, uint32_t at, uint32_t length)
 	return 1;
 }
 
-static int write_result(const recomp_patch *patch, file game, file result, progress_call progress)
+/* where the custom version goes: a file, or into the image */
+typedef struct
+{
+	file to;
+	image *disc;
+} target;
+
+static int put(const target *result, const void *data, uint32_t length)
+{
+	return result->disc ? image_put(result->disc, data, length) : file_write(result->to, data, length);
+}
+
+static int write_result(const recomp_patch *patch, source *game, const target *result, progress_call progress)
 {
 	static edits todo;
 	uint8_t digest[32];
@@ -800,11 +846,11 @@ static int write_result(const recomp_patch *patch, file game, file result, progr
 	for (at = 0; !error && at < end; at += CHUNK)
 	{
 		length = end - at < CHUNK ? end - at : CHUNK;
-		memset(chunk, 0, length);
+		part = 0;
 		if (at < patch->game_size)
 		{
 			part = patch->game_size - at < length ? patch->game_size - at : length;
-			if (!file_read(game, chunk, part))
+			if (!read_source(game, at, part))
 			{
 				error = RECOMP_CANT_READ;
 				break;
@@ -813,12 +859,13 @@ static int write_result(const recomp_patch *patch, file game, file result, progr
 			mask(patch, other, at, part);
 			sha256_add(&game_hash, other, part);
 		}
+		memset(chunk + part, 0, length - part);
 		if (at < patch->result_size)
 		{
 			part = patch->result_size - at < length ? patch->result_size - at : length;
 			if (!apply_edits(&todo, chunk, at, part))
 				error = RECOMP_BAD_PATCH;
-			else if (!file_write(result, chunk, part))
+			else if (!put(result, chunk, part))
 				error = RECOMP_CANT_WRITE;
 			else
 				sha256_add(&result_hash, chunk, part);
@@ -836,7 +883,7 @@ static int write_result(const recomp_patch *patch, file game, file result, progr
 	return memcmp(digest, patch->result_hash, 32) ? RECOMP_BAD_PATCH : RECOMP_OK;
 }
 
-static int copy_whole(const recomp_patch *patch, file result, progress_call progress)
+static int copy_whole(const recomp_patch *patch, const target *result, progress_call progress)
 {
 	uint8_t digest[32];
 	uint32_t at, length;
@@ -850,7 +897,7 @@ static int copy_whole(const recomp_patch *patch, file result, progress_call prog
 		length = patch->result_size - at < CHUNK ? patch->result_size - at : CHUNK;
 		if (!file_read(from, chunk, length))
 			error = RECOMP_BAD_PATCH;
-		else if (!file_write(result, chunk, length))
+		else if (!put(result, chunk, length))
 			error = RECOMP_CANT_WRITE;
 		sha256_add(&hash, chunk, length);
 		if (progress)
@@ -867,7 +914,8 @@ static int build(const recomp *list, const recomp_install *install, progress_cal
 	const recomp_patch *patch;
 	char game_path[PATH_SIZE], path[PATH_SIZE], new_path[PATH_SIZE];
 	uint8_t digest[32];
-	file game, result;
+	source game;
+	target result = { 0, 0 };
 	int error;
 
 	if (install->patch < 0 || install->image[0])
@@ -877,22 +925,23 @@ static int build(const recomp *list, const recomp_install *install, progress_cal
 	recomp_xbe_path(list, install, 1, path);
 	if (!path[0] || snprintf(new_path, sizeof(new_path), "%s.new", path) >= PATH_SIZE)
 		return RECOMP_CANT_WRITE;
-	if (!(game = file_open(game_path)))
+	memset(&game, 0, sizeof(game));
+	if (!(game.from = file_open(game_path)))
 		return RECOMP_CANT_READ;
-	if (!patch->whole && file_size(game) != patch->game_size)
+	if (!patch->whole && file_size(game.from) != patch->game_size)
 	{
-		file_close(game);
+		file_close(game.from);
 		return RECOMP_WRONG_GAME;
 	}
-	if (!(result = file_create(new_path)))
+	if (!(result.to = file_create(new_path)))
 	{
-		file_close(game);
+		file_close(game.from);
 		return RECOMP_CANT_WRITE;
 	}
-	error = patch->whole ? copy_whole(patch, result, progress)
-		: write_result(patch, game, result, progress);
-	file_close(game);
-	if (!file_close(result) && !error)
+	error = patch->whole ? copy_whole(patch, &result, progress)
+		: write_result(patch, &game, &result, progress);
+	file_close(game.from);
+	if (!file_close(result.to) && !error)
 		error = RECOMP_CANT_WRITE;
 	/* what the drive has, not what was sent to it */
 	if (!error && (!hash_file(new_path, digest, progress, "checking it")
@@ -903,6 +952,87 @@ static int build(const recomp *list, const recomp_install *install, progress_cal
 	if (error)
 		file_delete(new_path);
 	return error;
+}
+
+/* The same in an image. The game's own xbe is never written to: whatever goes
+wrong, the image gets its old end back */
+static int build_inside(const recomp *list, const recomp_install *install, progress_call progress)
+{
+	const recomp_patch *patch;
+	uint8_t digest[32];
+	source game;
+	target result = { 0, &disc };
+	int error = RECOMP_OK, good;
+
+	if (install->patch < 0)
+		return RECOMP_WRONG_GAME;
+	patch = &list[install->recomp].patch[install->patch];
+	/* an older one, and what a power cut has left */
+	if (!open_inside(&game, install->folder, install->image, 0, 1))
+		return RECOMP_CANT_WRITE;
+	good = image_shrink(&disc);
+	image_close(&disc);
+	if (!good || !open_inside(&game, install->folder, install->image, 0, 1))
+		return RECOMP_CANT_WRITE;
+	if (!patch->whole && game.size != patch->game_size)
+		error = RECOMP_WRONG_GAME;
+	else if (!image_grow(&disc, list[install->recomp].file, patch->result_size))
+		error = RECOMP_CANT_WRITE;
+	if (!error)
+		error = patch->whole ? copy_whole(patch, &result, progress)
+			: write_result(patch, &game, &result, progress);
+	if (!error && !image_finish(&disc))
+		error = RECOMP_CANT_WRITE;
+	if (error)
+		image_shrink(&disc);
+	image_close(&disc);
+	if (error)
+		return error;
+	/* what the drive has, the way the game will find it */
+	good = open_inside(&game, install->folder, install->image, 1, 0);
+	if (good)
+	{
+		good = disc.grown && game.size == patch->result_size && hash_source(&game, 0, digest, progress, "checking it")
+			&& !memcmp(digest, patch->result_hash, 32);
+		image_close(&disc);
+	}
+	if (good && !install->on)
+		return RECOMP_OK;
+	if (!open_inside(&game, install->folder, install->image, 0, 1))
+		return RECOMP_CANT_WRITE;
+	if (!good)
+		image_shrink(&disc);
+	else
+		good = image_switch(&disc, 1);
+	image_close(&disc);
+	return good ? RECOMP_OK : RECOMP_CANT_WRITE;
+}
+
+static int use_inside(const recomp *list, const recomp_install *install, int custom)
+{
+	source game;
+	int error = RECOMP_OK;
+
+	if (!open_inside(&game, install->folder, install->image, 0, 1))
+		return RECOMP_CANT_WRITE;
+	if (custom && !same_word(image_grown_name(&disc), list[install->recomp].file))
+		error = RECOMP_CANT_READ;
+	else if ((custom || disc.on) && !image_switch(&disc, custom))
+		error = RECOMP_CANT_WRITE;
+	image_close(&disc);
+	return error;
+}
+
+static int remove_inside(const recomp *list, const recomp_install *install)
+{
+	source game;
+	int good;
+
+	if (!open_inside(&game, install->folder, install->image, 0, 1))
+		return 0;
+	good = same_word(image_grown_name(&disc), list[install->recomp].file) && image_shrink(&disc);
+	image_close(&disc);
+	return good;
 }
 
 /* ---------- which one is default.xbe */
@@ -951,7 +1081,7 @@ int recomp_use(const recomp *list, const recomp_install *install, int custom, pr
 	int error;
 
 	if (install->image[0])
-		return RECOMP_WRONG_GAME;
+		return use_inside(list, install, custom);
 	mend(folder);
 	if (switched(folder, name, progress))
 	{
@@ -1001,6 +1131,8 @@ int recomp_build(const recomp *list, const recomp_install *install, progress_cal
 	char path[PATH_SIZE], made[PATH_SIZE], note[PATH_SIZE];
 	int error;
 
+	if (install->image[0])
+		return build_inside(list, install, progress);
 	if (!install->on)
 		return build(list, install, progress);
 	/* an update of the one in use. First next to it: until that is good, nothing
@@ -1020,7 +1152,9 @@ int recomp_remove(const recomp *list, const recomp_install *install)
 {
 	char path[PATH_SIZE];
 
-	if (install->image[0] || (install->on && recomp_use(list, install, 0, 0)))
+	if (install->image[0])
+		return remove_inside(list, install);
+	if (install->on && recomp_use(list, install, 0, 0))
 		return 0;
 	return join(path, install->folder, list[install->recomp].file) && file_delete(path);
 }

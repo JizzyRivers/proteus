@@ -282,7 +282,7 @@ static const char *state_words(const recomp_install *install)
 	case INSTALL_READY: return "ready";
 	case INSTALL_OLD: return "needs an update";
 	case INSTALL_RETAIL: return "not set up yet";
-	case INSTALL_PACKED: return "packed, unpack it first";
+	case INSTALL_PACKED: return "no space in the image";
 	default: return "not a version it knows";
 	}
 }
@@ -548,7 +548,7 @@ static void draw_game(void)
 	else if (v->outcome == WENT_WELL && install->state != INSTALL_READY)
 		folder(y, install->folder, 1);
 	else
-		text_fit(LEFT, y, ROOM, FACE_QUIET, 2, QUIET, install->image[0] ? "your image stays as it is"
+		text_fit(LEFT, y, ROOM, FACE_QUIET, 2, QUIET, install->state == INSTALL_PACKED ? "your image stays as it is"
 			: install->state != INSTALL_READY ? "your original is kept, you can switch back"
 			: install->on ? "on: your dashboard starts it" : "off: your dashboard starts the original");
 	finish(list, mine->features || mine->nexts ? 4 : 3);

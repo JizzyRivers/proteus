@@ -94,6 +94,69 @@ def cci(data):
         + struct.pack(f'<{len(index)}I', *index)
 
 
+def unlz4(data):
+    out, at = bytearray(), 0
+
+    def count(first, at):
+        while first >= 15:
+            more = data[at]
+            at += 1
+            first += more
+            if more != 255:
+                break
+        return first, at
+    while at < len(data):
+        token = data[at]
+        plain, at = count(token >> 4, at + 1)
+        out += data[at:at + plain]
+        at += plain
+        if at == len(data):
+            break
+        back = data[at] | data[at + 1] << 8
+        length, at = count(token & 15, at + 2)
+        assert 0 < back <= len(out)
+        for _ in range(length + 4):
+            out.append(out[-back])
+    return bytes(out)
+
+
+def sectors_of(part):
+    """What is in one part, by libCCI's description and as strict as Cerbios: no stored sector is longer than 2048."""
+    if part[:4] != b'CCIM':
+        return part[:len(part) // SECTOR * SECTOR]
+    size, index = struct.unpack_from('<QQ', part, 8)
+    places = struct.unpack_from(f'<{size // SECTOR + 1}I', part, index)
+    out = []
+    assert (places[-1] & 0x7FFFFFFF) << 2 == index
+    for here, after in zip(places, places[1:]):
+        block = part[(here & 0x7FFFFFFF) << 2:(after & 0x7FFFFFFF) << 2]
+        assert 0 < len(block) <= SECTOR
+        if here >> 31:
+            block = unlz4(block[1:len(block) - block[0]])
+        assert len(block) == SECTOR
+        out.append(block)
+    return b''.join(out)
+
+
+def files_of(pieces, start=0):
+    """The other way around: {'name': bytes ...} of an image in parts."""
+    data = b''.join(sectors_of(piece) for piece in pieces)[start * SECTOR:]
+
+    def folder(sector, size):
+        table, found, todo = data[sector * SECTOR:sector * SECTOR + size], {}, [0]
+        while todo:
+            at = todo.pop() * 4
+            left, right, where, length, kind, name = struct.unpack_from('<HHIIBB', table, at)
+            if left == 0xFFFF:
+                continue
+            todo += [side for side in (left, right) if side]
+            found[table[at + 14:at + 14 + name].decode()] = folder(where, length) if kind & 0x10 \
+                else data[where * SECTOR:where * SECTOR + length]
+        return found
+    assert data[32 * SECTOR:32 * SECTOR + 20] == b'MICROSOFT*XBOX*MEDIA'
+    return folder(*struct.unpack_from('<II', data, 32 * SECTOR + 20))
+
+
 def parts(data, *cuts):
     """Cut at these sectors."""
     ends = [0, *(cut * SECTOR for cut in cuts), len(data)]

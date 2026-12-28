@@ -20,6 +20,17 @@ file file_open(const char *path)
 }
 
 file file_create(const char *path) { return fopen(path, "wb"); }
+file file_change(const char *path) { return fopen(path, "r+b"); }
+
+/* RECOMP_CUT_WRITE=n: the power goes out at change number n of what is in files */
+static void power(void)
+{
+	static int changes;
+	const char *cut = getenv("RECOMP_CUT_WRITE");
+
+	if (cut && ++changes == atoi(cut))
+		exit(0);
+}
 
 int file_read(file handle, void *data, uint32_t length)
 {
@@ -31,11 +42,20 @@ int file_write(file handle, const void *data, uint32_t length)
 	static long written;
 	const char *full = getenv("RECOMP_FULL");
 
+	power();
 	written += length;
 	return !(full && written > atol(full)) && fwrite(data, 1, length, handle) == length;
 }
 
 int file_seek(file handle, uint64_t at) { return !fseeko(handle, at, SEEK_SET); }
+
+int file_flush(file handle) { return !fflush(handle); }
+
+int file_cut(file handle, uint32_t size)
+{
+	power();
+	return !fflush(handle) && !ftruncate(fileno(handle), size);
+}
 
 uint32_t file_size(file handle)
 {

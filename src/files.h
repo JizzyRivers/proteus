@@ -25,10 +25,16 @@ typedef int (*progress_call)(int percent, const char *what);
 /* 0 if it could not */
 file file_open(const char *path);
 file file_create(const char *path);
+/* one that is there, to read and to write in */
+file file_change(const char *path);
 /* exactly this many bytes, or 0 */
 int file_read(file handle, void *data, uint32_t length);
 int file_write(file handle, const void *data, uint32_t length);
 int file_seek(file handle, uint64_t at);
+/* what was written is on the disk after it, 0 if it may not be */
+int file_flush(file handle);
+/* the file ends here now */
+int file_cut(file handle, uint32_t size);
 uint32_t file_size(file handle);
 /* 0 if what was written may not be on the disk */
 int file_close(file handle);

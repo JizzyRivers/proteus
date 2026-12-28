@@ -456,13 +456,14 @@ class Launcher(unittest.TestCase):
                 before = self.tree(self.folder)
                 out = self.drive / 'Games' / 'A Game Unpacked'
                 lines = self.unpack()
-                self.assertEqual(lines[1], f'packed|A Game|0|{self.folder}')
+                self.assertEqual(lines[1], f'retail|A Game|0|{self.folder}')
                 self.assertRegex(lines[2], f'unpack 0 retail {out} [0-9]+$')
                 self.assertGreater(int(lines[2].split()[-1]), sum(len(one) for one in self.inside.values()))
                 self.assertEqual(self.tree(out), self.inside)
                 self.assertEqual(self.tree(self.folder), before)
-                # now it is a normal game, and the image is not shown twice
-                self.assertEqual(self.run_cli('build')[1:], [f'retail|A Game|0|{out}', 'build 0 ready'])
+                # now it is a normal game, and the image is still one too
+                self.assertEqual(sorted(self.run_cli()[1:]), sorted(f'retail|A Game|0|{one}' for one in (out, self.folder)))
+                self.assertEqual(self.run_cli('build').count('build 0 ready'), 2)
                 self.assertEqual((out / 'online.xbe').read_bytes(), self.custom)
                 subprocess.run(['rm', '-r', out], check=True)
 
@@ -471,19 +472,176 @@ class Launcher(unittest.TestCase):
         self.assertIn('unpack 0 retail', self.unpack()[2])
         self.assertEqual(self.tree(self.drive / 'Games' / 'A Game Unpacked'), self.inside)
 
-    def test_an_image_is_only_built_after_unpacking(self):
+    # ---------- another default.xbe inside an image
+
+    def pieces(self):
+        return [one.read_bytes() for one in sorted(self.folder.iterdir()) if one.suffix != '.xbe']
+
+    def assertInside(self, xbe, start=0):
+        self.assertEqual(images.files_of(self.pieces(), start), {**self.inside, 'default.xbe': bytes(xbe)})
+
+    WAYS = [dict(), dict(kind='iso'), dict(cuts=(41, 200)), dict(cuts=(33, 100), kind='iso'), dict(stub=None),
+            dict(kind='iso', start=0x30600)]
+
+    def test_set_up_inside_an_image(self):
+        for way in self.WAYS:
+            with self.subTest(**way):
+                start = way.get('start', 0)
+                self.pack(**way)
+                before, names = self.tree(self.folder), self.files()
+                self.assertEqual(self.run_cli()[1:], [f'retail|A Game|0|{self.folder}'])
+                self.assertEqual(self.run_cli('build')[2], 'build 0 ready')
+                self.assertInside(self.game, start)
+                self.assertEqual(self.files(), names)
+                self.assertEqual(self.run_cli('off')[2], 'off 0 ready')
+                self.assertEqual(self.run_cli('on')[1:], [f'ready|A Game|0|{self.folder}', 'on 0 ready on'])
+                self.assertInside(self.custom, start)
+                self.assertEqual(self.run_cli('on')[2], 'on 0 ready on')
+                self.assertEqual(self.run_cli('off')[2], 'off 0 ready')
+                self.assertInside(self.game, start)
+                self.assertEqual(self.run_cli('on')[2], 'on 0 ready on')
+                self.assertEqual(self.run_cli('remove')[2], 'remove 1 retail')
+                self.assertEqual(self.tree(self.folder), before)
+
+    def test_only_a_few_bytes_of_what_was_there_change(self):
+        self.pack()
+        before = self.pieces()[0]
+        self.run_cli('build')
+        after = self.pieces()[0]
+        self.assertLess(sum(a != b for a, b in zip(before, after)), 25)
+        self.assertEqual(before[32:], after[32:len(before)])
+        self.run_cli('on')
+        self.assertLess(sum(a != b for a, b in zip(before, self.pieces()[0])), 100)
+
+    def test_update_inside_an_image(self):
+        better = custom_of(self.game, 200_000)
+        for on in (False, True):
+            with self.subTest(on=on):
+                self.put_recomp([make_patch.make(self.game, self.custom)])
+                self.pack()
+                before = self.tree(self.folder)
+                self.run_cli('build')
+                self.run_cli('on' if on else 'off')
+                self.put_recomp([make_patch.make(self.game, better)])
+                self.assertEqual(self.run_cli('build')[1:], [f'old|A Game|0|{self.folder}', 'build 0 ready'])
+                self.assertInside(better if on else self.game)
+                self.assertEqual(self.run_cli('remove')[2], 'remove 1 retail')
+                self.assertEqual(self.tree(self.folder), before)
+
+    def test_two_recomps_inside_one_image(self):
+        second = custom_of(self.game, 1234)
         self.pack()
         before = self.tree(self.folder)
-        self.assertEqual(self.run_cli('build')[2], 'build 3 packed')
-        self.assertEqual(self.run_cli('remove')[2], 'remove 0 packed')
+        self.run_cli('build')
+        self.run_cli('on')
+        self.put_recomp([make_patch.make(self.game, second)], name='zzz', file='zzz.xbe')
+        self.assertEqual(sorted(line.split('|')[0] for line in self.run_cli()[1:]), ['ready', 'retail'])
+        self.assertIn('remove 0 retail', self.run_cli('remove'))      # only the one that is in it
         self.assertEqual(self.tree(self.folder), before)
+
+    def test_a_complete_xbe_inside_an_image(self):
+        whole = bytes(xbe(90_001, 5))
+        self.put_whole(whole)
+        self.pack(game=xbe(300_000, 77))
+        before = self.tree(self.folder)
+        self.assertEqual(self.run_cli('build')[2], 'build 0 ready')
+        self.run_cli('on')
+        self.assertInside(whole)
+        self.assertEqual(self.run_cli('remove')[2], 'remove 1 retail')
+        self.assertEqual(self.tree(self.folder), before)
+
+    def test_a_smaller_one_inside_an_image(self):
+        self.put_recomp([make_patch.make(self.game, self.game[:200_000])])
+        self.pack()
+        self.assertEqual(self.run_cli('build')[2], 'build 0 ready')
+        self.run_cli('on')
+        self.assertInside(self.game[:200_000])
+
+    def test_a_full_drive_while_growing(self):
+        for way in (dict(), dict(kind='iso'), dict(cuts=(41, 200))):
+            self.pack(**way)
+            before = self.tree(self.folder)
+            for full in ('0', '3000', '9000', '100000', '376000'):
+                with self.subTest(full=full, **way):
+                    self.assertEqual(self.run_cli('build', RECOMP_FULL=full)[2], 'build 2 retail')
+                    self.assertEqual(self.tree(self.folder), before)
+
+    def cut_everywhere(self, word, way, both):
+        """The power goes out at every change of a file. What is there is a game, and removing it gives the old one back."""
+        made = self.tree(self.folder)
+        for cut in range(1, 100):
+            for name, data in made.items():
+                (self.folder / name).write_bytes(data)
+            lines = self.run_cli(word, RECOMP_CUT_WRITE=str(cut))
+            now = images.files_of(self.pieces())
+            self.assertIn(now['default.xbe'], both)
+            self.assertEqual({**now, 'default.xbe': b''}, {**self.inside, 'default.xbe': b''})
+            self.assertRegex(self.run_cli()[1], '^(retail|ready)')
+            self.assertEqual(self.run_cli('build')[2], 'build 0 ready')
+            self.assertEqual(self.run_cli('remove')[2], 'remove 1 retail')
+            after = self.tree(self.folder)
+            for name, data in after.items():    # (an .iso does not say how long it was: it can keep useless bytes)
+                if name != 'default.xbe' and way.get('kind') != 'iso':
+                    self.assertLess(len(data) - len(self.before[name]), 2048)
+                after[name] = data[:len(self.before[name])]
+            self.assertEqual(after, self.before)
+            if len(lines) == 3:
+                return cut
+        self.fail('it never got to the end')
+
+    def test_a_power_cut_while_growing(self):
+        for way in (dict(), dict(kind='iso'), dict(cuts=(41, 200))):
+            with self.subTest(**way):
+                self.pack(**way)
+                self.before = self.tree(self.folder)
+                self.assertGreater(self.cut_everywhere('build', way, [bytes(self.game)]), 8)
+
+    def test_a_power_cut_while_switching_or_removing_in_an_image(self):
+        both = [bytes(self.game), bytes(self.custom)]
+        for way in (dict(), dict(kind='iso'), dict(cuts=(41, 200))):
+            with self.subTest(**way):
+                self.pack(**way)
+                self.before = self.tree(self.folder)
+                self.run_cli('build')
+                self.assertGreater(self.cut_everywhere('on', way, both), 1)
+                self.run_cli('build')
+                self.run_cli('on')
+                self.assertGreater(self.cut_everywhere('remove', way, both), 2)
+
+    def test_an_image_that_cannot_grow(self):
+        self.pack(kind='iso')
+        with open(self.folder / 'A Game (USA).iso', 'r+b') as image:
+            image.truncate(0xFFFF0000 - 100_000)
+        self.assertEqual(self.run_cli()[1:], [f'packed|A Game|0|{self.folder}'])
+        self.assertEqual(self.run_cli('build')[2], 'build 2 packed')
+        self.put_game(self.drive / 'Games' / 'Unpacked', self.game)     # then the image is of no use
+        self.assertEqual(self.run_cli()[1:], [f'retail|A Game|0|{self.drive / "Games" / "Unpacked"}'])
+        (self.drive / 'Games' / 'Unpacked' / 'default.xbe').unlink()
+        self.assertEqual((self.folder / 'A Game (USA).iso').stat().st_size, 0xFFFF0000 - 100_000)
+        self.assertEqual(self.run_cli('remove')[2], 'remove 0 packed')
+
+    def test_a_note_that_is_not_right(self):
+        self.pack()
+        self.run_cli('build')
+        path = self.folder / 'A Game (USA).cci'
+        good = path.read_bytes()
+        note = good.index(b'PROTEUS1')
+        rng = random.Random(3)
+        for at in [note + rng.randrange(6144) for _ in range(12)] + [len(good) - 1 - rng.randrange(5, 16) for _ in range(4)]:
+            bad = bytearray(good)
+            bad[at] ^= 1 << rng.randrange(8)
+            path.write_bytes(bad)
+            self.run_cli()
+            for word in ('off', 'remove'):      # never cuts anything by a note it cannot trust
+                self.run_cli(word)
+                self.assertInside(self.game)
 
     def test_quick_goes_by_the_small_xbe(self):
         self.pack(stub=0x12345678)
         self.assertEqual(self.run_cli(), ['recomps 1 bad 0'])
-        self.assertEqual(self.run_cli(RECOMP_THOROUGH='1')[1:], [f'packed|A Game|0|{self.folder}'])
+        self.assertEqual(self.run_cli(RECOMP_THOROUGH='1')[1:], [f'retail|A Game|0|{self.folder}'])
         self.pack(stub=0)       # some of these do not say
-        self.assertEqual(self.run_cli()[1:], [f'packed|A Game|0|{self.folder}'])
+        self.assertEqual(self.run_cli()[1:], [f'retail|A Game|0|{self.folder}'])
 
     def test_another_version_in_an_image(self):
         self.pack(game=xbe(300_000, 77))
@@ -495,14 +653,14 @@ class Launcher(unittest.TestCase):
         self.pack()
         for full in ('0', '250000', '700000', '900000'):
             before = self.tree(self.drive)
-            self.assertIn('unpack 2 packed', self.unpack(RECOMP_FULL=full)[2])
+            self.assertIn('unpack 2 retail', self.unpack(RECOMP_FULL=full)[2])
             self.assertEqual(self.tree(self.drive), before)
 
     def test_never_unpacks_over_a_game(self):
         self.pack()
         self.put_game(self.drive / 'Games' / 'A Game Unpacked', xbe(5000, 3, 0x11111111))
         before = self.tree(self.drive)
-        self.assertIn('unpack 2 packed', self.unpack()[2])
+        self.assertIn('unpack 2 retail', self.unpack()[2])
         self.assertEqual(self.tree(self.drive), before)
 
     def test_a_missing_part(self):
@@ -510,7 +668,7 @@ class Launcher(unittest.TestCase):
         (self.folder / 'A Game (USA).3.cci').unlink()
         before = self.tree(self.drive)
         for line in self.unpack()[2:]:
-            self.assertIn('unpack 5 packed', line)
+            self.assertIn('unpack 5 retail', line)
         self.assertEqual(self.tree(self.drive), before)
 
     def test_broken_images(self):
@@ -584,7 +742,7 @@ class Launcher(unittest.TestCase):
         # another recomp: it has to look again
         self.put_recomp([make_patch.make(xbe(5000, 3, 0x11111111), xbe(5000, 4))], 'other')
         self.assertNotIn('recalled', self.run_cli(**where))
-        for broken in (b'', b'RCF1', b'x' * 20000, (self.root / 'found.txt').read_bytes() + b'no bar\n'):
+        for broken in (b'', b'RCF2', b'x' * 20000, (self.root / 'found.txt').read_bytes() + b'no bar\n'):
             (self.root / 'found.txt').write_bytes(broken)
             self.assertNotIn('recalled', self.run_cli(**where))
 

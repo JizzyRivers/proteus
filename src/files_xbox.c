@@ -20,6 +20,12 @@ file file_create(const char *path)
 		FILE_ATTRIBUTE_NORMAL, NULL));
 }
 
+file file_change(const char *path)
+{
+	return made(CreateFileA(path, GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_EXISTING,
+		FILE_ATTRIBUTE_NORMAL, NULL));
+}
+
 int file_read(file handle, void *data, uint32_t length)
 {
 	DWORD done = 0;
@@ -42,6 +48,18 @@ int file_seek(file handle, uint64_t at)
 	return SetFilePointerEx(handle, place, NULL, FILE_BEGIN);
 }
 
+int file_flush(file handle)
+{
+	IO_STATUS_BLOCK status;
+
+	return NT_SUCCESS(NtFlushBuffersFile(handle, &status));
+}
+
+int file_cut(file handle, uint32_t size)
+{
+	return file_seek(handle, size) && SetEndOfFile(handle);
+}
+
 uint32_t file_size(file handle)
 {
 	DWORD size = GetFileSize(handle, NULL);
@@ -51,10 +69,9 @@ uint32_t file_size(file handle)
 
 int file_close(file handle)
 {
-	IO_STATUS_BLOCK status;
 	/* starting a game restarts the console: it has to be on the drive by then.
 	(A file that was only read says no to this, and nobody asks) */
-	int flushed = NT_SUCCESS(NtFlushBuffersFile(handle, &status));
+	int flushed = file_flush(handle);
 
 	return CloseHandle(handle) && flushed;
 }

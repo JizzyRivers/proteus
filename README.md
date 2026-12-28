@@ -4,7 +4,7 @@ same game, different shape. one app for ur og xbox that plays recomps n custom v
 
 no game files in here n none get downloaded. u need ur own copy of the game, ripped to the hard drive
 
-**heads up: brand new.** timesplitters co-op set up n played from it on a real xbox. unpacking `.cci` / `.iso` only ran in xemu so far
+**heads up: brand new.** timesplitters co-op set up n played from it on a real xbox, from a folder n from inside a `.cci`. split images n `.iso` only ran in xemu (w cerbios) so far
 
 press **X** on a game to see whats in it n whats comin up
 
@@ -19,12 +19,13 @@ when it starts it asks xboxhomebrew.store if theres a newer version of proteus o
 ## how it works
 
 1. looks thru E: F: G: (n up to N: on big drives) for games it knows, up to 3 folders deep, so `E:\Games\Whatever\default.xbe` is fine
-   - `.cci` n `.iso` images work too, whole or split (`.1.cci`, `.2.cci`). it unpacks them to a normal folder first, once, so u need the room for it. the image stays as it is
+   - `.cci` n `.iso` images work too, whole or split (`.1.cci`, `.2.cci`). no unpackin: the custom version goes in at the end of the image, so all it needs is a few MB. only if the image would get bigger than 4 GB it unpacks it to a normal folder first
    - it remembers what it found, press X to look again. if ur game isnt showing up it can look inside every single image, that takes a while
 2. checks ur `default.xbe` is a version the recomp supports
 3. **set up** makes the custom one from ur own xbe + a patch, in the same folder. it becomes the `default.xbe`, ur own one gets renamed to `default-original.xbe`
 4. now just start the game from ur dashboard like always n its the custom version
-5. **switch to the original** swaps em back, **switch to** the custom one swaps em again. its only renames so it takes a second. u can also **play** either one straight from proteus without switching
+   - in an image theres two xbes then n a few bytes say which one starts. everything that was in there stays where it was, **remove** cuts the end off again n every byte is like before
+5. **switch to the original** swaps em back, **switch to** the custom one swaps em again. its only renames so it takes a second. u can also **play** either one straight from proteus without switching (not w an image, that starts the one thats on)
 
 ur own xbe only ever gets a different name, nothing inside it changes. **remove** deletes the custom one n gives urs its name back, so ur back to stock. if the drive fills up or the power goes out halfway u still got ur original, if the power went right in the middle of a switch just open proteus again n it puts the name back
 
@@ -38,7 +39,7 @@ press the **white** button n then A, it shows 6 letters. type em in at [xboxhome
 
 ## the look n the tune
 
-proteus was the old man of the sea in the odyssey. he knew everything but u had to grab him n hold on while he turned into a lion, a serpent, a leopard, a boar, water n a tree. so thats what he does while it unpacks. let go (hold B) n he gets away
+proteus was the old man of the sea in the odyssey. he knew everything but u had to grab him n hold on while he turned into a lion, a serpent, a leopard, a boar, water n a tree. so thats what he does when it has to unpack somethin. let go (hold B) n he gets away
 
 - **Y** turns the music off n on, it remembers
 - the tune is made live by the xbox, no sound file. its built on the song of seikilos, like 1900 years old, the oldest whole song anybody found

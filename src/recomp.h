@@ -3,7 +3,7 @@
 RECOMP.H: the part with no screen: which recomps there are, which games on the
 drive they fit, and building the custom xbe out of the player's own one.
 Never writes to the player's own xbe, only gives it another name when the custom
-one has to be the game's default.xbe. docs/FORMAT.md has the files. */
+one has to be the game's default.xbe. In a disc image both are inside: image.h. docs/FORMAT.md has the files. */
 
 #ifndef RECOMP_H
 #define RECOMP_H
@@ -44,7 +44,7 @@ enum
 	INSTALL_RETAIL,		/* can be set up */
 	INSTALL_OLD,		/* set up, by another version of the patch */
 	INSTALL_READY,
-	INSTALL_PACKED		/* a disc image: has to be unpacked to a folder first */
+	INSTALL_PACKED		/* a disc image that cannot grow: has to be unpacked to a folder first */
 };
 
 typedef struct
@@ -53,7 +53,8 @@ typedef struct
 	char folder[PATH_SIZE];		/* no slash at the end */
 	char image[64];				/* its file in that folder, "" when it is a normal folder */
 	uint8_t hash[32];			/* of the player's own xbe as it is */
-	int away;		/* a custom version is default.xbe now, the player's own one has RECOMP_ORIGINAL for a name */
+	int away;		/* a custom version is default.xbe now, the player's own one has RECOMP_ORIGINAL for a name
+					(or is still in the image) */
 	int on;			/* and it is this recomp's */
 } recomp_install;
 
@@ -91,7 +92,7 @@ int recomps_remember(const recomp *list, int count, const recomp_install *instal
 int recomps_recall(const recomp *list, int count, recomp_install *installs, int size,
 	const char *path, progress_call progress);
 
-/* takes out images of games that are there unpacked too, new count */
+/* takes out images that cannot grow of games that are there unpacked too, new count */
 int recomps_tidy(recomp_install *installs, int found);
 
 /* what state is it in now? */
@@ -108,14 +109,16 @@ int recomp_unpack(const recomp *list, recomp_install *install, const char *where
 	progress_call progress);
 
 /* which one is the game's default.xbe, so what any dashboard starts: this custom
-version (it has to be ready) or the player's own. Only names change. Do
+version (it has to be ready) or the player's own. Only names change, or some
+bytes of an image. Do
 recomp_check after it */
 int recomp_use(const recomp *list, const recomp_install *install, int custom, progress_call progress);
 
 /* the player's own is default.xbe again after it */
 int recomp_remove(const recomp *list, const recomp_install *install);
 
-/* the xbe to start: the custom one or the player's own */
+/* the xbe to start: the custom one or the player's own. For an image it is the
+small one that starts the image, and that starts the one that is in use */
 void recomp_xbe_path(const recomp *list, const recomp_install *install, int custom, char *path);
 
 const char *recomp_error(int error);

@@ -23,7 +23,7 @@ test/testgame on E:, so all of it can be tried without a real game. */
 #include <string.h>
 #include <windows.h>
 
-#define VERSION "0.6"
+#define VERSION "0.7"
 
 /* what it found the last time (cannot be written on a disc: then it looks every time) */
 #define FOUND_FILE "D:\\found.txt"
@@ -281,19 +281,22 @@ static void count_room(int again)
 
 static void list_actions(void)
 {
-	int state = installs[now.chosen].state;
+	const recomp_install *install = &installs[now.chosen];
+	int state = install->state, inside = install->image[0] != 0, startable;
 	char path[PATH_SIZE];
 
+	/* (beside an image that is the small xbe that starts it, if there is one) */
+	recomp_xbe_path(list, install, 0, path);
+	startable = file_exists(path);
 	now.action_count = 0;
 	if (state == INSTALL_PACKED)
 		now.actions[now.action_count++] = UNPACK;
-	if (state == INSTALL_READY)
+	/* an image starts the one that is in use, and only that */
+	if (state == INSTALL_READY && (!inside || (install->on && startable)))
 		now.actions[now.action_count++] = PLAY_CUSTOM;
 	if (state == INSTALL_RETAIL || state == INSTALL_OLD)
 		now.actions[now.action_count++] = SET_UP;
-	/* (beside an image that is the small xbe that starts it, if there is one) */
-	recomp_xbe_path(list, &installs[now.chosen], 0, path);
-	if (file_exists(path))
+	if (startable && (!inside || !install->away))
 		now.actions[now.action_count++] = PLAY_RETAIL;
 	if (state == INSTALL_READY)
 		now.actions[now.action_count++] = SWITCH;
@@ -362,8 +365,8 @@ static void open_game(int which)
 	list_actions();
 }
 
-/* The console restarts into it, with the game's folder as D:, the same as
-from any dashboard: so both versions find the game's files by themselves */
+/* The console restarts into it, with the game's folder (or its image) as D:, the
+same as from any dashboard: so both versions find the game's files by themselves */
 static void start(int custom)
 {
 	char path[PATH_SIZE], device[PATH_SIZE + 40];
