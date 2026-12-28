@@ -30,7 +30,7 @@ rips with a changed region, media flag or signature still work. if the xbe was m
 
 ## ur account
 
-press the **white** button n then A, it shows 6 letters. type em in at [xboxhomebrew.store/account](https://xboxhomebrew.store/account/) n maps u send in from a game are under ur name. once, for every game that has it. u dont need one to play. wat it does: [LINKING.md](https://github.com/JizzyRivers/xboxgames-online/blob/link/LINKING.md)
+press the **white** button n then A, it shows 6 letters. type em in at [xboxhomebrew.store/account](https://xboxhomebrew.store/account/) n maps u send in from a game are under ur name. once, for every game that has it. u dont need one to play. wat it does: [LINKING.md](https://github.com/JizzyRivers/xboxgames-online/blob/main/LINKING.md)
 
 ## the look n the tune
 
