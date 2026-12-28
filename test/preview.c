@@ -110,6 +110,10 @@ int main(int count, char **words)
 	shot(&v, "account_failed", 1000);
 	v.link.step = LINKING_IDLE;
 	snprintf(v.link.user, sizeof(v.link.user), "SomebodyWithAVeryLongName WWWWW");
+	snprintf(v.link.key, sizeof(v.link.key), "TL6J");
+	snprintf(v.link.name, sizeof(v.link.name), "Living room");
 	shot(&v, "account_linked", 1000);
+	snprintf(v.link.name, sizeof(v.link.name), "WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW");
+	shot(&v, "account_long", 1000);
 	return 0;
 }

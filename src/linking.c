@@ -40,29 +40,53 @@ void linking_get(linking_state *state)
 	LeaveCriticalSection(&lock);
 }
 
-static void set_user(const char *user)
+/* (the font has ASCII only: one ? for each letter that is something else) */
+static void ascii(char *to, int size, const char *from)
 {
 	int i;
 
+	for (i = 0; *from && i < size - 1; from++)
+		if ((*from & 0xC0) != 0x80)
+			to[i++] = *from & 0x80 ? '?' : *from;
+	to[i] = 0;
+}
+
+static void set_account(const link_account *account)
+{
 	EnterCriticalSection(&lock);
-	/* (the font has ASCII only: one ? for each letter that is something else) */
-	for (i = 0; *user && i < (int)sizeof(now.user) - 1; user++)
-		if ((*user & 0xC0) != 0x80)
-			now.user[i++] = *user & 0x80 ? '?' : *user;
-	now.user[i] = 0;
+	ascii(now.user, sizeof(now.user), account->user[0] ? account->user : account->id);
+	ascii(now.key, sizeof(now.key), account->id);
 	LeaveCriticalSection(&lock);
+}
+
+/* what its owner calls it, in UTF-8 */
+static void own_name(char *name, int size)
+{
+	static uint8_t names[LINK_NAMES_SIZE];
+	file in = file_open(LINK_NAMES);
+
+	name[0] = 0;
+	if (!in)
+		return;
+	if (file_size(in) == sizeof(names) && file_read(in, names, sizeof(names)))
+		link_name(names, sizeof(names), name, size);
+	file_close(in);
 }
 
 void linking_look(void)
 {
 	link_account account;
-	char text[256];
+	char text[256], name[100];
 	file in;
 	uint32_t size;
 
 	if (!have_lock)
 		InitializeCriticalSection(&lock);
 	have_lock = 1;
+	own_name(name, sizeof(name));
+	EnterCriticalSection(&lock);
+	ascii(now.name, sizeof(now.name), name);
+	LeaveCriticalSection(&lock);
 	in = file_open(LINK_FILE);
 	if (!in)
 		return;
@@ -71,7 +95,7 @@ void linking_look(void)
 		size = sizeof(text) - 1;
 	text[size] = 0;
 	if (file_read(in, text, size) && link_read(&account, text))
-		set_user(account.user[0] ? account.user : account.id);
+		set_account(&account);
 	file_close(in);
 	crypto_wipe(text, sizeof(text));
 	crypto_wipe(&account, sizeof(account));
@@ -142,7 +166,7 @@ static const char *link_up(link_try *link, link_account *account)
 	static char answer[1024];
 	np_address store;
 	uint8_t key[32], random[32];
-	char path[80];
+	char path[80], name[100];
 	DWORD start;
 	int state;
 
@@ -156,7 +180,8 @@ static const char *link_up(link_try *link, link_account *account)
 	if (!nxdk_find(LINK_HOST, 80, &store))
 		return "could not find the store. is there internet?";
 	nxdk_random(NULL, random, sizeof(random));
-	link_ask(link, random, key, "Xbox", answer, sizeof(answer));
+	own_name(name, sizeof(name));
+	link_ask(link, random, key, name[0] ? name : "Xbox", answer, sizeof(answer));
 	if (!http_ask(store.ip, store.port, LINK_HOST, LINK_START, answer, answer, sizeof(answer)))
 		return "the store does not answer. try again later";
 	if (!link_answer(link, answer))
@@ -180,7 +205,7 @@ static const char *link_up(link_try *link, link_account *account)
 		{
 			if (!save(account))
 				return "could not write to E:";
-			set_user(account->user);
+			set_account(account);
 			return 0;
 		}
 		/* (a web server's own page about being busy is not an answer) */

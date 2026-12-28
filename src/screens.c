@@ -615,6 +615,8 @@ static void draw_account(void)
 		text_fit(LEFT, 226, ROOM, FACE_NAME, 4, FOAM, link->user);
 		text_fit(LEFT, 262, ROOM, FACE_TEXT, 3, FOAM, "maps you send in from a game");
 		text_fit(LEFT, 284, ROOM, FACE_TEXT, 3, FOAM, "are under your name now");
+		snprintf(line, sizeof(line), "key %s%s%s", link->key, link->name[0] ? ", " : "", link->name);
+		text_fit(LEFT, 326, ROOM, FACE_QUIET, 3, AMBER, line);
 	}
 	else
 	{
