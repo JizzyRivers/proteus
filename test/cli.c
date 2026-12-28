@@ -1,9 +1,11 @@
 /* SPDX-License-Identifier: BSD-2-Clause OR CC0-1.0
 
 CLI.C: the launcher without its screen, for the tests:
+   cli newest <answer> <name> <version>
    cli <recomps folder> <drive> [build | on | off | remove | unpack <folder>]
 One line for each game it finds, and what came of it. */
 
+#include "../src/newest.h"
 #include "../src/recomp.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -16,6 +18,15 @@ int main(int count, char **words)
 	static recomp_install installs[INSTALLS];
 	int recomps, found, bad, i, error;
 
+	/* newest <answer> <name> <version> */
+	if (count == 5 && !strcmp(words[1], "newest"))
+	{
+		char version[NEWEST_VERSION];
+
+		i = newest_find(words[2], words[3], words[4], version);
+		printf("%d %s\n", i, version);
+		return 0;
+	}
 	if (count < 3)
 		return 2;
 	recomps = recomps_load(list, RECOMPS, words[1], &bad);

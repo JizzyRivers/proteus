@@ -151,8 +151,16 @@ static void scroller(void)
 		"thanks to nrgst183, team resurgent, xboxdev + everybody still making stuff for this box.          "
 	};
 	static int widths[5], total;
+	char line[80];
 	int i, x;
 
+	/* (news stays where it can be read) */
+	if (v->newest[0])
+	{
+		snprintf(line, sizeof(line), "proteus %s is out, get it where u got this one", v->newest);
+		text(LEFT, 444, FACE_TEXT, AMBER, line);
+		return;
+	}
 	if (!total)
 		for (i = 0; i < 5; i++)
 			total += widths[i] = (int)(text_width(FACE_TEXT, words[i]) + 0.5f);
@@ -351,12 +359,19 @@ static void bad_ones(int y)
 
 static const button home_buttons[] = { { "A", "open" }, { "X", "look again" }, { "BACK", "exit" }, { "WHITE", "account" } };
 
+/* the version there is here, and the one that is out */
+static void version_words(char *line, int size, const char *before, const recomp *mine)
+{
+	snprintf(line, size, "%s%s%s%s%s", before, mine->version, mine->newest[0] ? ", but " : "", mine->newest,
+		mine->newest[0] ? " is out" : "");
+}
+
 static void draw_home(void)
 {
 	const recomp_install *install = &v->installs[0];
 	const recomp *mine = &v->list[install->recomp];
 	const proteus *shape = him(MAN);
-	char line[40];
+	char line[60];
 
 	picture(shape, -4, 1, 0, 0);
 	slot(150, 194, proteus_ground(shape));
@@ -365,8 +380,8 @@ static void draw_home(void)
 	text_fit(LEFT, 232, ROOM, FACE_TITLE, 1, FOAM, mine->play);
 	text_fit(LEFT, 258, ROOM, FACE_TEXT, 3, AMBER, install->state != INSTALL_READY ? state_words(install)
 		: install->on ? "on, your dashboard starts it" : "off, your dashboard starts the original");
-	snprintf(line, sizeof(line), "version %s", mine->version);
-	text_fit(LEFT, 280, ROOM, FACE_TEXT, 3, FOAM, line);
+	version_words(line, sizeof(line), "version ", mine);
+	text_fit(LEFT, 280, ROOM, FACE_TEXT, 3, mine->newest[0] ? AMBER : FOAM, line);
 	folder(302, install->folder, 2);
 	rule(340);
 	if (v->bad)
@@ -402,7 +417,8 @@ static void draw_list(void)
 		for (i = first; i < v->found && i < first + ROWS; i++)
 		{
 			const recomp_install *one = &v->installs[i];
-			const char *words = one->state == INSTALL_READY && !one->on ? "off" : short_words[one->state];
+			const char *words = one->state == INSTALL_READY && v->list[one->recomp].newest[0] ? "new one out"
+				: one->state == INSTALL_READY && !one->on ? "off" : short_words[one->state];
 			int y = ROW_TOP + (i - first) * ROW_HIGH + 20, width = (int)text_width(FACE_STATE, words);
 			uint32_t quiet = mix(FOAM, SHEET, 0.45f);
 
@@ -417,8 +433,11 @@ static void draw_list(void)
 		bad_ones(364);
 	else
 	{
-		snprintf(line, sizeof(line), "%s %s, %s", mine->play, mine->version, state_words(install));
-		text_fit(LEFT, 364, ROOM, FACE_TEXT, 3, FOAM, line);
+		if (mine->newest[0])
+			snprintf(line, sizeof(line), "%s %s is out", mine->play, mine->newest);
+		else
+			snprintf(line, sizeof(line), "%s %s, %s", mine->play, mine->version, state_words(install));
+		text_fit(LEFT, 364, ROOM, FACE_TEXT, 3, mine->newest[0] ? AMBER : FOAM, line);
 	}
 	folder(387, install->folder, 1);
 	finish(home_buttons, 4);
@@ -520,6 +539,11 @@ static void draw_game(void)
 		for (i = 0; i < 8; i++)
 			length += snprintf(line + length, sizeof(line) - length, "%02x", install->hash[i]);
 		text_fit(LEFT, y, ROOM, FACE_QUIET, 2, QUIET, line);
+	}
+	else if (mine->newest[0])
+	{
+		snprintf(line, sizeof(line), "version %s is out, get it where u got proteus", mine->newest);
+		text_fit(LEFT, y, ROOM, FACE_QUIET, 2, AMBER, line);
 	}
 	else if (v->outcome == WENT_WELL && install->state != INSTALL_READY)
 		folder(y, install->folder, 1);

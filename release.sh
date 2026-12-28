@@ -13,9 +13,9 @@ get() {
   [ -f "out/downloads/$1" ] || curl -fsSL -o "out/downloads/$1" "$3"
   echo "$2  out/downloads/$1" | sha256sum -c --quiet
 }
-get tsfp/us.rcp f7b02529fa947109e046a285ff327f9e30506fe12093731c94730fd6c55a6ad1 "$tsfp/releases/download/build-10/us.rcp"
-get tsfp/recomp.ini 9876b76b8e0552fb843ed0dd0426991b1b9fd82ebc330bf25f76aa79446d366a "$tsfp/releases/download/build-10/recomp.ini"
-get tsfp/NOTICE.md 77e017935f164a6a784823e60647b3eebfc427d20a7fd672217ff9a96f7d859d "$tsfp/raw/build-10/NOTICE.md"
+get tsfp/us.rcp f317b43d0ea2a39280d54ce7c2f4664e2782cb5bbeaca0d6f5af59c37fcd200f "$tsfp/releases/download/build-11/us.rcp"
+get tsfp/recomp.ini 8a73d26ed5fa3b377722684e88560c058ba31b2dc6d19502cb741bd491f4c341 "$tsfp/releases/download/build-11/recomp.ini"
+get tsfp/NOTICE.md 77e017935f164a6a784823e60647b3eebfc427d20a7fd672217ff9a96f7d859d "$tsfp/raw/build-11/NOTICE.md"
 python3 - "$version" "$@" <<'PY'
 import hashlib
 import sys

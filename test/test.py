@@ -47,7 +47,7 @@ class Launcher(unittest.TestCase):
         subprocess.run(['gcc', '-std=c99', '-D_DEFAULT_SOURCE', '-g', '-O1', '-Wall', '-Wextra', '-Werror',
                         '-Wno-format-truncation', '-fsanitize=address,undefined',
                         '-fno-sanitize-recover=all', '-o', cls.cli, HERE / 'cli.c', HERE / 'files_posix.c',
-                        HERE / '../src/recomp.c', HERE / '../src/image.c',
+                        HERE / '../src/recomp.c', HERE / '../src/image.c', HERE / '../src/newest.c',
                         HERE / '../src/sha256.c'], check=True)
 
     @classmethod
@@ -79,6 +79,31 @@ class Launcher(unittest.TestCase):
             (folder / f'{index}.rcp').write_bytes(patch)
             lines.append(f'patch = {index}.rcp')
         (folder / 'recomp.ini').write_text('\r\n'.join(lines))
+
+    def newest(self, answer, version, name='TimeSplitters DX'):
+        done = subprocess.run([self.cli, 'newest', answer, name, version], capture_output=True, text=True)
+        self.assertEqual((done.returncode, done.stderr), (0, ''))
+        return done.stdout.strip()
+
+    def test_newest(self):
+        answer = 'Proteus\t0.10\nTimeSplitters DX\t11\tmore\nTimeSplitters DX 2\t99\r\nOther\t1.0\r\n'
+        for name, mine, found in (
+                ('TimeSplitters DX', '10', '1 11'), ('TimeSplitters DX', '9', '1 11'), ('TimeSplitters DX', '11', '0'),
+                ('TimeSplitters DX', '12', '0'), ('TimeSplitters DX', '11.0', '0'), ('TimeSplitters DX', '10.9', '1 11'),
+                ('TimeSplitters DX', '3b', '0'), ('TimeSplitters DX', '', '0'), ('TimeSplitters', '1', '0'), ('', '1', '0'),
+                ('Proteus', '0.9', '1 0.10'), ('Proteus', '0.10', '0'), ('Proteus', '1', '0'), ('Other', '0.9.9', '1 1.0'),
+                ('TimeSplitters DX 2', '98', '1 99'), ('Nobody', '1', '0')):
+            with self.subTest(name=name, mine=mine):
+                self.assertEqual(self.newest(answer, mine, name), found)
+
+    def test_newest_nonsense(self):
+        for text in ('', '\n', 'TimeSplitters DX', 'TimeSplitters DX\t', 'TimeSplitters DX\t\n', 'TimeSplitters DX\t11',
+                     'TimeSplitters DX\t11x\n', 'TimeSplitters DX\t11.\n', 'TimeSplitters DX\t.11\n',
+                     'TimeSplitters DX\t1..1\n', 'TimeSplitters DX\t-11\n', 'TimeSplitters DX\t%s%n\n',
+                     'TimeSplitters DX\t1234567\n', 'TimeSplitters DX\t' + '1.' * 40 + '1\n',
+                     '<html>TimeSplitters DX\t11\n', 'TimeSplitters DX 11\n'):
+            with self.subTest(text=text):
+                self.assertEqual(self.newest(text, '1'), '0')
 
     def test_lines(self):
         ini = self.recomps / 'test' / 'recomp.ini'

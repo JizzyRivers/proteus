@@ -9,6 +9,7 @@ test/testgame on E:, so all of it can be tried without a real game. */
 
 #include "draw.h"
 #include "linking.h"
+#include "newest.h"
 #include "recomp.h"
 #include "screens.h"
 #include "sound.h"
@@ -22,7 +23,7 @@ test/testgame on E:, so all of it can be tried without a real game. */
 #include <string.h>
 #include <windows.h>
 
-#define VERSION "0.5"
+#define VERSION "0.6"
 
 /* what it found the last time (cannot be written on a disc: then it looks every time) */
 #define FOUND_FILE "D:\\found.txt"
@@ -303,6 +304,19 @@ static void list_actions(void)
 
 /* ---------- doing */
 
+/* what the store said is out. again: the list is a new one */
+static void compare_versions(int again)
+{
+	static char answer[1000];
+	int i;
+
+	if (!linking_newest(answer, sizeof(answer)) && !again)
+		return;
+	newest_find(answer, "Proteus", VERSION, now.newest);
+	for (i = 0; i < now.recomps; i++)
+		newest_find(answer, list[i].play, list[i].version, list[i].newest);
+}
+
 /* 0 what it found the last time, if that is any good; 1 look; 2 look inside
 every image too */
 static void look(int how)
@@ -317,6 +331,7 @@ static void look(int how)
 	stopped = 0;
 	give_and_wait();
 	now.recomps = recomps_load(list, RECOMPS, "D:\\recomps", &now.bad);
+	compare_versions(1);
 	i = how ? 0 : recomps_recall(list, now.recomps, installs, INSTALLS, FOUND_FILE, draw_progress);
 	now.found = i > 0 ? i : 0;
 	if (!now.found)
@@ -581,11 +596,13 @@ int main(void)
 #endif
 	linking_look();
 	look(0);
+	linking_ask_newest();
 	while (running)
 	{
 		while (running && (button = next_button()) >= 0)
 			press(button);
 		linking_get(&now.link);
+		compare_versions(0);
 		give();
 		Sleep(10);
 	}

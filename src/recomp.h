@@ -13,7 +13,7 @@ one has to be the game's default.xbe. docs/FORMAT.md has the files. */
 enum
 {
 	RECOMP_PATCHES = 8, RECOMP_MASKS = 8, RECOMP_NAME = 48, RECOMP_FILE = 40,
-	RECOMP_FEATURES = 6, RECOMP_NEXT = 4, RECOMP_LINE = 48,
+	RECOMP_FEATURES = 6, RECOMP_NEXT = 4, RECOMP_LINE = 48, RECOMP_VERSION = 16,
 	RECOMPS = 32, INSTALLS = 32
 };
 
@@ -28,10 +28,11 @@ typedef struct
 
 typedef struct
 {
-	char name[RECOMP_NAME], play[RECOMP_NAME], version[16], file[RECOMP_FILE];
+	char name[RECOMP_NAME], play[RECOMP_NAME], version[RECOMP_VERSION], file[RECOMP_FILE];
 	/* a line each: what is in it, and what its makers are working on */
 	char feature[RECOMP_FEATURES][RECOMP_LINE], next[RECOMP_NEXT][RECOMP_LINE];
 	int features, nexts;
+	char newest[RECOMP_VERSION];	/* the one that is out, "" when this is it. Not from recomp.ini */
 	int patches;
 	recomp_patch patch[RECOMP_PATCHES];
 } recomp;

@@ -8,6 +8,8 @@ no game files in here n none get downloaded. u need ur own copy of the game, rip
 
 press **X** on a game to see whats in it n whats comin up
 
+when it starts it asks xboxhomebrew.store if theres a newer version of proteus or a game in it, n tells u. it only tells u, it dont download nothin. no cable, no store? then it just dont say anything
+
 ## games in it
 
 | game | what u get | ur copy |

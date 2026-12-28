@@ -24,7 +24,7 @@ next = the pal version
 |---|---|
 | `name` | the game, 30 letters fit on the screen |
 | `play` | what ur version is called, shows up as "play TimeSplitters DX". 22 letters fit |
-| `version` | just shown |
+| `version` | numbers n dots, like `10` or `0.5`. proteus tells people when the store knows a higher one for the same `play` |
 | `file` | the xbe it makes next to `default.xbe`. letters, numbers, `. _ -`, ends in `.xbe`, 38 max. never `default.xbe` or `default-original.xbe`. **pick a name the game doesnt already use, it gets overwritten** |
 | `patch` | one per retail version of the game, up to 8 |
 | `feature` | one thing thats in it, up to 6 of these. X on the games page shows them. about 34 letters fit |

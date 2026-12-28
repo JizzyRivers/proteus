@@ -43,7 +43,7 @@ int main(int count, char **words)
 		"A Name That Is As Long As They Can Get, Number", "WWWWWWWW MMMMMMMM WWWWWWWWW MMMMMMMM WWWWWWWWW" };
 	static recomp list[10];
 	static recomp_install installs[10];
-	view v = { list, installs, .recomps = 10, .version = "0.5", .grip = 1, .room = "F: 31.4 GB free", .what = "F:\\Homebrew" };
+	view v = { list, installs, .recomps = 10, .version = "0.6", .grip = 1, .room = "F: 31.4 GB free", .what = "F:\\Homebrew" };
 	static const char *const features[] = { "online story co-op, 2 players", "a full screen each",
 		"pick who u play as in every level", "maps from everybody, in the game", "ur maps under ur own name",
 		"WWWWWWWW MMMMMMMM WWWWWWWWW MMMMMMMM WWWWWWWWW" };
@@ -92,6 +92,14 @@ int main(int count, char **words)
 	v.chosen = 3, v.action_count = 1, v.actions[0] = PLAY_RETAIL;
 	shot(&v, "game_unknown", 1000);
 	v.chosen = 0;
+	strcpy(list[0].newest, "11"), strcpy(v.newest, "0.7");
+	v.screen = GAME, v.action_count = 4, v.actions[0] = PLAY_CUSTOM;
+	shot(&v, "new_game", 1000);
+	v.screen = GAMES, v.found = 1, v.bad = 0;
+	shot(&v, "new_home", 1000);
+	v.found = 10, v.row = 0;
+	shot(&v, "new_list", 1000);
+	list[0].newest[0] = v.newest[0] = 0;
 	v.screen = WORKING, v.unpacking = v.can_stop = 1, v.what = "igcs_02s.pak";
 	for (i = 1; i < 100; i += 16)
 	{

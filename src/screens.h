@@ -31,6 +31,7 @@ typedef struct
 	linking_state link;		/* the account on xboxhomebrew.store */
 	char room[24];			/* on the drive of the game */
 	const char *version;
+	char newest[RECOMP_VERSION];	/* of the launcher, "" when this is it */
 } view;
 
 /* now: a clock in milliseconds */

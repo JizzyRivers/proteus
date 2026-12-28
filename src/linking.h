@@ -27,6 +27,10 @@ void linking_start(void);
 /* it goes back to LINKING_IDLE, a moment later */
 void linking_stop(void);
 void linking_get(linking_state *state);
+/* asks the store what is out, in the background */
+void linking_ask_newest(void);
+/* 1 and what it answered, once: for newest_find */
+int linking_newest(char *answer, int size);
 /* before another xbe is started: the network card has to stop writing to memory */
 void linking_shut_down(void);
 

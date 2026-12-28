@@ -1,11 +1,12 @@
 /* SPDX-License-Identifier: BSD-2-Clause OR CC0-1.0
 
 LINKING.C: see linking.h. What goes over the wire is in xboxgames-online's
-LINKING.md. The network is only started when somebody wants to link: the
-launcher works fine without a cable. */
+LINKING.md. The same thread asks the store for newer versions, once when the
+launcher starts: without a cable or an answer nobody hears about that. */
 
 #include "linking.h"
 #include "files.h"
+#include "newest.h"
 #include "store_key.h"
 #include "online/http.h"
 #include "online/link.h"
@@ -16,12 +17,16 @@ launcher works fine without a cable. */
 #include <stdio.h>
 #include <string.h>
 #include <windows.h>
+#include <xboxkrnl/xboxkrnl.h>
 
-enum { MINUTES = 10 };
+enum { MINUTES = 10, CABLE = 1 };
 
 static linking_state now;
 static CRITICAL_SECTION lock;
 static int have_lock, net_running;
+/* under the lock: is the thread busy, only with asking for versions, and has it to link after that? */
+static int running, asking, link_next;
+static char newest[1000];
 static volatile LONG stop;
 static HANDLE thread;
 
@@ -215,43 +220,140 @@ static const char *link_up(link_try *link, link_account *account)
 	return "nobody typed the code in. try again";
 }
 
-static DWORD WINAPI work(LPVOID nothing)
+static void ask_newest(void)
+{
+	static char answer[sizeof(newest)];
+	np_address store;
+
+	if (!start_net() || stop || !nxdk_find(LINK_HOST, 80, &store) || stop)
+		return;
+	if (http_ask(store.ip, store.port, LINK_HOST, NEWEST_PATH, 0, answer, sizeof(answer)) != 200)
+		return;
+	EnterCriticalSection(&lock);
+	memcpy(newest, answer, sizeof(newest));
+	LeaveCriticalSection(&lock);
+}
+
+int linking_newest(char *answer, int size)
+{
+	int there;
+
+	EnterCriticalSection(&lock);
+	there = newest[0] != 0;
+	if (there)
+		snprintf(answer, size, "%s", newest);
+	newest[0] = 0;
+	LeaveCriticalSection(&lock);
+	return there;
+}
+
+static void link_now(void)
 {
 	link_try link;
 	link_account account;
 	const char *wrong;
 
-	(void)nothing;
 	wrong = link_up(&link, &account);
 	crypto_wipe(&link, sizeof(link));
 	crypto_wipe(&account, sizeof(account));
 	say(wrong && !stop ? LINKING_FAILED : LINKING_IDLE, wrong && !stop ? wrong : "");
+}
+
+static DWORD WINAPI work(LPVOID nothing)
+{
+	(void)nothing;
+	if (asking)
+		ask_newest();
+	EnterCriticalSection(&lock);
+	asking = 0;
+	while (link_next)
+	{
+		link_next = 0;
+		LeaveCriticalSection(&lock);
+		link_now();
+		EnterCriticalSection(&lock);
+	}
+	running = 0;
+	LeaveCriticalSection(&lock);
 	return 0;
+}
+
+/* (under the lock) */
+static int start_work(void)
+{
+	if (thread)
+	{
+		/* (it said it is done: this takes no time) */
+		WaitForSingleObject(thread, INFINITE);
+		CloseHandle(thread);
+	}
+	stop = 0;
+	running = 1;
+	thread = CreateThread(NULL, 64 * 1024, work, NULL, 0, NULL);
+	if (!thread)
+		running = 0;
+	return running;
+}
+
+void linking_ask_newest(void)
+{
+	/* (looking for an address would only take time) */
+	if (!(PhyGetLinkState(TRUE) & CABLE))
+		return;
+	EnterCriticalSection(&lock);
+	if (!running)
+	{
+		asking = 1;
+		link_next = 0;
+		if (!start_work())
+			asking = 0;
+	}
+	LeaveCriticalSection(&lock);
 }
 
 void linking_start(void)
 {
-	if (thread)
+	int good = 1;
+
+	EnterCriticalSection(&lock);
+	/* (still busy with stopping: the button has to be pressed again) */
+	if (running && !asking)
 	{
-		/* (still busy with stopping: the button has to be pressed again) */
-		if (WaitForSingleObject(thread, 0) != WAIT_OBJECT_0)
-			return;
-		CloseHandle(thread);
+		LeaveCriticalSection(&lock);
+		return;
 	}
-	stop = 0;
-	say(LINKING_BUSY, "starting the network");
-	thread = CreateThread(NULL, 64 * 1024, work, NULL, 0, NULL);
-	if (!thread)
+	link_next = 1;
+	now.step = LINKING_BUSY;
+	strcpy(now.words, "starting the network");
+	if (!running)
+		good = start_work();
+	LeaveCriticalSection(&lock);
+	if (!good)
 		say(LINKING_FAILED, "out of memory");
 }
 
-void linking_stop(void) { stop = 1; }
+void linking_stop(void)
+{
+	EnterCriticalSection(&lock);
+	/* (it was still waiting for its turn) */
+	if (asking)
+	{
+		link_next = 0;
+		now.step = LINKING_IDLE;
+	}
+	else
+		stop = 1;
+	LeaveCriticalSection(&lock);
+}
 
 void linking_shut_down(void)
 {
+	EnterCriticalSection(&lock);
 	stop = 1;
+	link_next = 0;
+	LeaveCriticalSection(&lock);
 	if (thread)
-		WaitForSingleObject(thread, 15000);
+		WaitForSingleObject(thread, 25000);
 	if (net_running)
 		nvnetdrv_stop();
 	net_running = 0;
