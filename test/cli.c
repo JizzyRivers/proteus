@@ -6,10 +6,54 @@ CLI.C: the launcher without its screen, for the tests:
 One line for each game it finds, and what came of it. */
 
 #include "../src/newest.h"
+#include "../src/patches.h"
 #include "../src/recomp.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+
+/* cli patches <patches folder> <drive> [<game> <switches: 1, 0 and - for as it is>] */
+static int patches(int count, char **words)
+{
+	static patch_game games[PATCH_GAMES];
+	static patch_sheet sheet;
+	char why[100];
+	int i, j, found, error;
+
+	printf("patches %d\n", patches_load(words[2], 0));
+	found = getenv("PATCHES_LIST") ? patches_recall(games, PATCH_GAMES, getenv("PATCHES_LIST")) : -1;
+	if (found >= 0)
+		printf("recalled\n");
+	else
+	{
+		found = patches_find(words[3], games, 0, PATCH_GAMES, 0);
+		patches_sort(games, found);
+		if (getenv("PATCHES_LIST"))
+			patches_remember(games, found, getenv("PATCHES_LIST"));
+	}
+	for (i = 0; i < found; i++)
+		printf("%08X|%s|%d|%s|%s\n", (unsigned)games[i].title, games[i].name, games[i].on, games[i].folder, games[i].image);
+	if (count < 5 || atoi(words[4]) >= found)
+		return 0;
+	error = patches_open(&games[atoi(words[4])], &sheet, 0);
+	for (j = 0; j < 2; j++)
+	{
+		printf("%s %d crc %08X rows %d other %d unsure %d state %d on %d changed %d\n", j ? "after" : "open", error,
+			(unsigned)sheet.crc, sheet.rows, sheet.other, sheet.unsure, sheet.install.state, sheet.install.on, sheet.changed);
+		for (i = 0; i < sheet.rows; i++)
+			printf("%s%s%s%s|%s|%s\n", sheet.row[i].parent >= 0 ? "  " : "", sheet.row[i].on ? "[x] " : "[ ] ",
+				sheet.row[i].label, sheet.row[i].partly ? " (partly)" : "", sheet.row[i].author, sheet.row[i].about);
+		if (j || count < 6 || error)
+			return 0;
+		for (i = 0; words[5][i] && i < sheet.rows; i++)
+			if (words[5][i] != '-')
+				sheet.row[i].on = words[5][i] == '1';
+		error = patches_apply(&sheet, why, sizeof(why), 0);
+		if (why[0])
+			printf("%s\n", why);
+	}
+	return 0;
+}
 
 int main(int count, char **words)
 {
@@ -27,6 +71,8 @@ int main(int count, char **words)
 		printf("%d %s\n", i, version);
 		return 0;
 	}
+	if (count > 3 && !strcmp(words[1], "patches"))
+		return patches(count, words);
 	if (count < 3)
 		return 2;
 	recomps = recomps_load(list, RECOMPS, words[1], &bad);

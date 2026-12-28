@@ -33,6 +33,10 @@ no proteus around? rename `default.xbe` to `online.xbe` n `default-original.xbe`
 
 rips with a changed region, media flag or signature still work. if the xbe was modded some other way it says not supported n shows a code u can send whoever makes the recomp
 
+## patches
+
+720p, widescreen, 480p n more, made by other people for 400-something games. get [jays magic patches](https://github.com/JayYardley/Xbox-Magic-Patches-by-Jay) as a zip, put the zip in the `patches` folder, press the **black** button n flip em on or off per game. only the ones that fit ur version show up, works in a `.cci` too, n all off puts the game back how it was. rocky5s `.pf` ones work too. none come with it, [docs/PATCHES.md](docs/PATCHES.md) has the rest
+
 ## ur account
 
 press the **white** button n then A, it shows 6 letters. type em in at [xboxhomebrew.store/account](https://xboxhomebrew.store/account/) n maps u send in from a game are under ur name. once, for every game that has it. u dont need one to play. wat it does: [LINKING.md](https://github.com/JizzyRivers/xboxgames-online/blob/main/LINKING.md)

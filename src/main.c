@@ -27,6 +27,7 @@ test/testgame on E:, so all of it can be tried without a real game. */
 
 /* what it found the last time (cannot be written on a disc: then it looks every time) */
 #define FOUND_FILE "D:\\found.txt"
+#define PATCH_GAMES_FILE "D:\\patchgames.txt"
 /* it is there when the music is off */
 #define MUTE_FILE "D:\\mute.txt"
 
@@ -43,8 +44,10 @@ enum { DRIVES = sizeof(drives) / sizeof(drives[0]) };
 
 static recomp list[RECOMPS];
 static recomp_install installs[INSTALLS];
-static view now = { .list = list, .installs = installs, .version = VERSION, .grip = 1, .what = "" };
-static int stopped, held, running = 1;
+static patch_game patch_games[PATCH_GAMES];
+static patch_sheet sheet;
+static view now = { .list = list, .installs = installs, .patch_game = patch_games, .version = VERSION, .grip = 1, .what = "" };
+static int stopped, held, running = 1, kept_found;
 static DWORD held_since;
 static SDL_GameController *pad;
 
@@ -367,18 +370,25 @@ static void open_game(int which)
 
 /* The console restarts into it, with the game's folder (or its image) as D:, the
 same as from any dashboard: so both versions find the game's files by themselves */
-static void start(int custom)
+static void start_xbe(const char *path)
 {
-	char path[PATH_SIZE], device[PATH_SIZE + 40];
+	char device[PATH_SIZE + 40];
 	int i;
 
-	recomp_xbe_path(list, &installs[now.chosen], custom, path);
 	for (i = 0; i < DRIVES - 1 && drives[i].letter != path[0]; i++)
 		;
 	snprintf(device, sizeof(device), "\\Device\\Harddisk0\\Partition%d%s", drives[i].partition, path + 2);
 	leave();
 	XLaunchXBE(device);
 	XReboot();
+}
+
+static void start(int custom)
+{
+	char path[PATH_SIZE];
+
+	recomp_xbe_path(list, &installs[now.chosen], custom, path);
+	start_xbe(path);
 }
 
 /* a new one is the game's default.xbe from now on: any dashboard starts it. An
@@ -485,6 +495,166 @@ static void choose(int action)
 	count_room(1);
 }
 
+/* ---------- patches from other people */
+
+static void look_for_patches(int again)
+{
+	char root[4] = "E:";
+	int i, found;
+
+	now.screen = LOOKING;
+	now.found = now.patch_games = 0;
+	now.percent = -1;
+	now.what = "";
+	stopped = 0;
+	give_and_wait();
+	if (!now.patches || again)
+		now.patches = patches_load("D:\\patches", draw_progress);
+	found = again ? -1 : patches_recall(patch_games, PATCH_GAMES, PATCH_GAMES_FILE);
+	if (found < 0)
+	{
+		now.can_stop = 1;
+		for (i = found = 0; i < DRIVES && now.patches && !stopped; i++)
+		{
+			root[0] = drives[i].letter;
+			now.found = found = patches_find(root, patch_games, found, PATCH_GAMES, draw_progress);
+		}
+		now.can_stop = 0;
+		patches_sort(patch_games, found);
+		if (!stopped)
+			patches_remember(patch_games, found, PATCH_GAMES_FILE);
+	}
+	stopped = 0;
+	now.what = "";
+	now.patch_games = found;
+	now.screen = PATCH_LIST;
+	now.row = 0;
+}
+
+static void open_patches(void)
+{
+	int error;
+
+	now.chosen = now.row;
+	now.sheet = 0;
+	snprintf(sheet.custom.name, sizeof(sheet.custom.name), "%s", patch_games[now.chosen].name);
+	now.sheet = &sheet;
+	busy(0);
+	error = patches_open(&patch_games[now.chosen], &sheet, draw_progress);
+	now.screen = PATCHES;
+	now.row = 0;
+	now.what = "";
+	if (error)
+	{
+		now.outcome = WENT_WRONG;
+		snprintf(now.notice, sizeof(now.notice), "%s", recomp_error(error));
+		sheet.rows = 0;
+	}
+}
+
+static int apply_patches(void)
+{
+	char why[sizeof(now.notice)];
+	int error, i, row = now.row, any = 0;
+
+	busy(0);
+	error = patches_apply(&sheet, why, sizeof(why), draw_progress);
+	for (i = 0; i < sheet.rows; i++)
+		any |= sheet.row[i].parent < 0 && sheet.row[i].on;
+	if (!error)
+		patch_games[now.chosen].on = any;
+	/* the same game can be in the other list, with something else in use */
+	for (i = 0; i < kept_found; i++)
+		if (!strcmp(installs[i].folder, sheet.install.folder))
+			recomp_check(list, &installs[i], draw_progress);
+	now.screen = PATCHES;
+	now.row = row;
+	now.what = "";
+	now.outcome = error ? WENT_WRONG : WENT_WELL;
+	snprintf(now.notice, sizeof(now.notice), "%s", why[0] ? why : error ? recomp_error(error)
+		: any ? "its in, ur dashboard starts it like that now" : "all out, ur game is as it was");
+	return !error;
+}
+
+static int letter(int row) { return patch_games[row].name[0] | 32; }
+
+/* the first game with another letter, up or down from there, round the ends */
+static int next_letter(int way)
+{
+	int last = now.patch_games - 1, row = now.row, now_at = letter(row);
+
+	while (row >= 0 && row <= last && letter(row) == now_at)
+		row += way;
+	if (way > 0)
+		return row > last ? 0 : row;
+	row = row < 0 ? last : row;
+	while (row && letter(row - 1) == letter(row))
+		row--;
+	return row;
+}
+
+static void press_patches(int button)
+{
+	int rows = now.screen == PATCH_LIST ? now.patch_games : sheet.rows;
+	char path[PATH_SIZE];
+
+	now.outcome = NOTHING;
+	switch (button)
+	{
+	case SDL_CONTROLLER_BUTTON_DPAD_UP: if (rows) now.row = (now.row + rows - 1) % rows; break;
+	case SDL_CONTROLLER_BUTTON_DPAD_DOWN: if (rows) now.row = (now.row + 1) % rows; break;
+	/* some have hundreds: to the next letter */
+	case SDL_CONTROLLER_BUTTON_DPAD_LEFT:
+	case SDL_CONTROLLER_BUTTON_DPAD_RIGHT:
+		if (now.screen == PATCH_LIST && rows)
+			now.row = next_letter(button == SDL_CONTROLLER_BUTTON_DPAD_RIGHT ? 1 : -1);
+		break;
+	case SDL_CONTROLLER_BUTTON_A:
+		if (now.screen == PATCH_LIST && rows)
+			open_patches();
+		else if (rows)
+		{
+			patch_row *one = &sheet.row[now.row];
+
+			one->on = !one->on;
+			if (one->on && one->parent >= 0)
+				sheet.row[one->parent].on = 1;
+			sheet.changed = 1;
+		}
+		break;
+	case SDL_CONTROLLER_BUTTON_X:
+		if (now.screen == PATCH_LIST)
+			look_for_patches(1);
+		else if (sheet.changed)
+			apply_patches();
+		break;
+	case SDL_CONTROLLER_BUTTON_START:
+		if (now.screen == PATCHES && (!sheet.changed || apply_patches()))
+		{
+			recomp_xbe_path(&sheet.custom, &sheet.install, sheet.install.on, path);
+			/* (an image without the xbe that starts it) */
+			if (file_exists(path))
+				start_xbe(path);
+			now.outcome = WENT_WRONG;
+			snprintf(now.notice, sizeof(now.notice), "nothing here starts it, start it from ur dashboard");
+		}
+		break;
+	case SDL_CONTROLLER_BUTTON_B:
+		if (now.screen == PATCHES)
+		{
+			now.screen = PATCH_LIST;
+			now.row = now.chosen;
+			break;
+		}
+		now.sheet = 0;
+		now.found = kept_found;
+		now.chosen = now.row = 0;
+		now.screen = GAMES;
+		count_room(1);
+		break;
+	}
+}
+
 static void press_account(int button)
 {
 	int busy;
@@ -515,6 +685,11 @@ static void press(int button)
 			now.screen = GAME;
 		return;
 	}
+	if ((now.screen == PATCH_LIST || now.screen == PATCHES) && button != SDL_CONTROLLER_BUTTON_BACK)
+	{
+		press_patches(button);
+		return;
+	}
 	switch (button)
 	{
 	case SDL_CONTROLLER_BUTTON_DPAD_UP: if (rows) now.row = (now.row + rows - 1) % rows; break;
@@ -528,6 +703,14 @@ static void press(int button)
 		break;
 	/* (SDL's name for the white one) */
 	case SDL_CONTROLLER_BUTTON_LEFTSHOULDER: if (now.screen == GAMES) now.screen = ACCOUNT; break;
+	/* (and the black one) */
+	case SDL_CONTROLLER_BUTTON_RIGHTSHOULDER:
+		if (now.screen == GAMES)
+		{
+			kept_found = now.found;
+			look_for_patches(0);
+		}
+		break;
 	case SDL_CONTROLLER_BUTTON_B:
 		if (now.screen == GAME)
 		{
@@ -573,6 +756,13 @@ static void put_test_games(void)
 }
 #endif
 
+static uint32_t memory_pages(void)
+{
+	MM_STATISTICS memory = { .Length = sizeof(memory) };
+
+	return NT_SUCCESS(MmQueryStatistics(&memory)) ? memory.TotalPhysicalPages : 0;
+}
+
 int main(void)
 {
 	char device[40];
@@ -586,6 +776,7 @@ int main(void)
 		if (!nxIsDriveMounted(drives[i].letter))
 			nxMountDrive(drives[i].letter, device);
 	}
+	now.big_memory = memory_pages() > 0x4000;
 	now.muted = file_exists(MUTE_FILE);
 	sound_start(now.muted);
 	lock = SDL_CreateMutex();

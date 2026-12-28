@@ -326,7 +326,7 @@ static void draw_looking(void)
 
 static void draw_none(void)
 {
-	static const button list[] = { { "X", "look in every image" }, { "BACK", "exit" }, { "WHITE", "account" } };
+	static const button list[] = { { "X", "look in every image" }, { "BLACK", "patches" }, { "WHITE", "account" } };
 	const proteus *shape = him(TREE);
 	int i;
 
@@ -357,7 +357,7 @@ static void bad_ones(int y)
 	text_fit(LEFT, y, ROOM, FACE_TEXT, 3, AMBER, line);
 }
 
-static const button home_buttons[] = { { "A", "open" }, { "X", "look again" }, { "BACK", "exit" }, { "WHITE", "account" } };
+static const button home_buttons[] = { { "A", "open" }, { "X", "search" }, { "BLACK", "patches" }, { "WHITE", "account" } };
 
 /* the version there is here, and the one that is out */
 static void version_words(char *line, int size, const char *before, const recomp *mine)
@@ -585,7 +585,7 @@ static void draw_features(void)
 static void draw_working(void)
 {
 	static const button list[] = { { "B", "hold it to stop" } };
-	const recomp *mine = &v->list[v->installs[v->chosen].recomp];
+	const char *name = v->sheet ? v->sheet->custom.name : v->list[v->installs[v->chosen].recomp].name;
 	const proteus *shape = him(v->unpacking ? screen_shape(v->percent) : BOAR);
 	uint32_t ground = proteus_ground(shape);
 	float phase = (clock_now % 62832) * 0.002f, grip = v->grip;
@@ -604,7 +604,7 @@ static void draw_working(void)
 	shape_point(47, 297);
 	shape_fill(INSET);
 	rectangle(50, 270, 50 + 283 * percent / 100, 293, ground);
-	text_fit(LEFT, 150, ROOM, FACE_NAME, 4, FOAM, mine->name);
+	text_fit(LEFT, 150, ROOM, FACE_NAME, 4, FOAM, name);
 	snprintf(line, sizeof(line), "%d%%", percent);
 	text(LEFT, 252, FACE_NUMBER, ground, line);
 	text_right(336, 252, FACE_ACTION, FOAM, v->unpacking ? "unpacking" : "setting up");
@@ -685,6 +685,141 @@ static void draw_account(void)
 	finish(link->user[0] ? again : link_it, 3);
 }
 
+/* ---------- patches from other people */
+
+static void draw_no_patches(void)
+{
+	static const button list[] = { { "B", "back" }, { "X", "search" } };
+	const proteus *shape = him(TREE);
+	char line[80];
+
+	picture(shape, -4, 3, 0, 0);
+	beard(shape);
+	if (v->patches)
+	{
+		text(LEFT, 176, FACE_BIG, AMBER, "no games for em");
+		snprintf(line, sizeof(line), "%d patch%s in here, but none is for a game on this xbox", v->patches, v->patches == 1 ? "" : "es");
+		sentence(206, line);
+	}
+	else
+	{
+		text(LEFT, 176, FACE_BIG, AMBER, "no patches yet");
+		text_fit(LEFT, 206, ROOM, FACE_TEXT, 3, FOAM, "720p, widescreen n other stuff people");
+		text_fit(LEFT, 228, ROOM, FACE_TEXT, 3, FOAM, "made for ur games. on a pc go to");
+		text_fit(LEFT, 252, ROOM, FACE_TEXT, 3, AMBER, "github.com/JayYardley/");
+		text_fit(LEFT, 272, ROOM, FACE_TEXT, 3, AMBER, "Xbox-Magic-Patches-by-Jay");
+		text_fit(LEFT, 296, ROOM, FACE_TEXT, 3, FOAM, "get it as a zip n put that zip in the");
+		text_fit(LEFT, 318, ROOM, FACE_TEXT, 3, FOAM, "patches folder next to proteus.");
+		text_fit(LEFT, 340, ROOM, FACE_TEXT, 3, FOAM, "dont unpack it");
+	}
+	finish(list, 2);
+}
+
+/* rows of a list with a slot that goes along: one is called for each, twice */
+static void draw_rows(int count, int id, const proteus *shape, void (*one)(int row, int y, uint32_t color, uint32_t mark))
+{
+	static int first;
+	float at;
+	int pass, i;
+
+	first = v->row < first ? v->row : v->row >= first + ROWS ? v->row - ROWS + 1 : first;
+	first = first + ROWS > count ? (count > ROWS ? count - ROWS : 0) : first;
+	at = glide(ROW_TOP + (v->row - first) * ROW_HIGH, id);
+	slot(at, at + ROW_HIGH + 2, proteus_ground(shape));
+	beard(shape);
+	for (pass = 0; pass < 2; pass++)
+	{
+		if (pass)
+			text_rows((int)(at + 0.5f), (int)(at + 0.5f) + ROW_HIGH + 2);
+		for (i = first; i < count && i < first + ROWS; i++)
+			one(i, ROW_TOP + (i - first) * ROW_HIGH + 20, pass ? INK : FOAM, pass ? INK : AMBER);
+	}
+	text_rows(0, HEIGHT);
+}
+
+static void patch_game_row(int row, int y, uint32_t color, uint32_t mark)
+{
+	const patch_game *one = &v->patch_game[row];
+
+	text_fit(LEFT, y, ROOM - (one->on ? 60 : 0), FACE_ROW, 4, color, one->name);
+	if (one->on)
+		text_right(MENU, y, FACE_STATE, mark, "patched");
+}
+
+static void draw_patch_list(void)
+{
+	static const button list[] = { { "A", "open" }, { "B", "back" }, { "X", "search" } };
+	const proteus *shape = him(SERPENT);
+	char line[80];
+
+	if (!v->patch_games)
+	{
+		draw_no_patches();
+		return;
+	}
+	picture(shape, -5, 2, 0, 0);
+	draw_rows(v->patch_games, PATCH_LIST, shape, patch_game_row);
+	rule(340);
+	snprintf(line, sizeof(line), "%d of %d. left n right: next letter", v->row + 1, v->patch_games);
+	text_fit(LEFT, 364, ROOM, FACE_TEXT, 3, FOAM, line);
+	folder(387, v->patch_game[v->row].folder, 1);
+	finish(list, 3);
+}
+
+static void patch_row_draw(int row, int y, uint32_t color, uint32_t mark)
+{
+	const patch_row *one = &v->sheet->row[row];
+	int part = one->parent >= 0, dead = part && !v->sheet->row[one->parent].on;
+	const char *state = one->on && !dead ? "on" : "off";
+
+	if (color != INK && dead)
+		color = mix(FOAM, SHEET, 0.45f);
+	text_fit(LEFT + part * 18, y, ROOM - 34 - part * 18, part ? FACE_TEXT : FACE_ROW, 3, color, one->label);
+	text_right(MENU, y, FACE_STATE, color == INK || !(one->on && !dead) ? color : mark, state);
+}
+
+static void draw_patches(void)
+{
+	static const button list[] = { { "A", "on/off" }, { "B", "back" }, { "START", "play" }, { "X", "put em in" } };
+	const patch_sheet *sheet = v->sheet;
+	const patch_row *one = &sheet->row[v->row];
+	const proteus *shape = him(v->outcome == WENT_WELL ? MAN : LION);
+	const char *warning;
+	char line[180];
+
+	picture(shape, -5, 2, 0, 0);
+	if (!sheet->rows)
+	{
+		beard(shape);
+		text_fit(LEFT, 150, ROOM, FACE_NAME, 4, FOAM, sheet->custom.name);
+		text_fit(LEFT, 196, ROOM, FACE_BIG, 1, AMBER, "none that fit");
+		if (sheet->other)
+			sentence(226, "theyre for another version of the game, or another file of it");
+		else
+			sentence(226, "what there is for it cant go in safely, so proteus leaves it out");
+		snprintf(line, sizeof(line), "urs is version %08X", (unsigned)sheet->crc);
+		text_fit(LEFT, 286, ROOM, FACE_QUIET, 3, QUIET, line);
+		finish(list + 1, 2);
+		return;
+	}
+	draw_rows(sheet->rows, PATCHES, shape, patch_row_draw);
+	rule(340);
+	if (v->outcome)
+		sentence(362, v->notice);
+	else
+	{
+		text_fit(LEFT, 362, ROOM, FACE_TEXT, 3, FOAM, one->about[0] ? one->about : sheet->custom.name);
+		warning = one->more ? "needs more files, see its page" : one->partly ? "only some of it fits" : one->heavy && !v->big_memory ? "can need 128 MB ram" : "";
+		if (sheet->changed)
+			snprintf(line, sizeof(line), "not in yet%s%s", warning[0] ? ". " : "", warning);
+		else
+			snprintf(line, sizeof(line), "%s%s%s%s", one->author[0] ? "by " : "", one->author,
+				one->author[0] && warning[0] ? ". " : "", warning);
+		text_fit(LEFT, 384, ROOM, FACE_QUIET, 2, sheet->changed || warning[0] ? AMBER : QUIET, line);
+	}
+	finish(list, sheet->changed ? 4 : 3);
+}
+
 void screen_draw(const view *what, uint32_t now)
 {
 	static int made;
@@ -709,5 +844,7 @@ void screen_draw(const view *what, uint32_t now)
 	case WORKING: draw_working(); break;
 	case ACCOUNT: draw_account(); break;
 	case FEATURES: draw_features(); break;
+	case PATCH_LIST: draw_patch_list(); break;
+	case PATCHES: draw_patches(); break;
 	}
 }

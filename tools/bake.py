@@ -25,7 +25,7 @@ FACES = [  # name, font, size, (weight, width), letters. A row of the same kind 
     ('TEXT_3', ARCHIVO, 19, (700, 62), ALL),
     ('QUIET', ARCHIVO, 19, (600, 80), ALL), ('QUIET_2', ARCHIVO, 19, (600, 62), ALL),
     ('STATE', ARCHIVO, 18, (600, 80), ALL),
-    ('KEY', ARCHIVO, 18, (800, 100), 'ABCEHIKTWXYdhlo0123456789.'),
+    ('KEY', ARCHIVO, 18, (800, 100), 'ABCEHIKLRSTWXYdhlo0123456789.'),
     ('TITLE', RAKKAS, 28, None, ALL), ('BIG', RAKKAS, 34, None, ALL),
     ('NUMBER', RAKKAS, 92, None, '0123456789%'),
     # the code to link with: the letters it can have

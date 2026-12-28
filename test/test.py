@@ -5,11 +5,15 @@
 import hashlib
 import os
 import random
+import shutil
 import struct
 import subprocess
 import sys
 import tempfile
 import unittest
+import zlib
+import zipfile
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -47,7 +51,7 @@ class Launcher(unittest.TestCase):
         subprocess.run(['gcc', '-std=c99', '-D_DEFAULT_SOURCE', '-g', '-O1', '-Wall', '-Wextra', '-Werror',
                         '-Wno-format-truncation', '-fsanitize=address,undefined',
                         '-fno-sanitize-recover=all', '-o', cls.cli, HERE / 'cli.c', HERE / 'files_posix.c',
-                        HERE / '../src/recomp.c', HERE / '../src/image.c', HERE / '../src/newest.c',
+                        HERE / '../src/recomp.c', HERE / '../src/image.c', HERE / '../src/patches.c', HERE / '../src/unzip.c', HERE / '../src/newest.c',
                         HERE / '../src/sha256.c'], check=True)
 
     @classmethod
@@ -421,6 +425,265 @@ class Launcher(unittest.TestCase):
         self.assertEqual(self.run_cli(), ['recomps 0 bad 1'])
         self.put_recomp([make_patch.make(self.game, self.custom)], xbe='whole.xbe', title=f'{TITLE:08X}', sha256='0' * 64)
         self.assertEqual(self.run_cli(), ['recomps 0 bad 1'])
+
+    # ---------- patches from other people
+
+    @staticmethod
+    def jmp(parts, crc=None, kind='720p', name='A Game', author='somebody', notes='a note', title=TITLE):
+        """parts: (what it says, line, line ...)"""
+        version = f'{title:08X} (XX-001)' + (f' {{{crc:08X}}}' if crc is not None else '')
+        lines = ["#Jay's Magic Patcher", 'system=Xbox', f'game-title={name}', 'region=NTSC', f'version={version}',
+                 f'author={author}', f'notes={notes}']
+        for label, *more in parts:
+            lines += ['#' + label, *more]
+        return f'{name} {{{kind}}} (NTSC) [{author}].jmp', '\r\n'.join(lines).encode()
+
+    def swap(self, at, length, seed=1):
+        """a search and replace of what is in the game there"""
+        new = random.Random(seed).randbytes(length)
+        self.patched[at:at + length] = new
+        return self.game[at:at + length].hex().upper(), new.hex().upper()
+
+    def put_patches(self, *patches, packed=True):
+        folder = self.root / 'patches'
+        shutil.rmtree(folder, ignore_errors=True)
+        folder.mkdir()
+        if packed:
+            with zipfile.ZipFile(folder / 'some.zip', 'w') as out:
+                for index, (name, data) in enumerate(patches):
+                    out.writestr(f'top/All/{name}', data, (zipfile.ZIP_DEFLATED, zipfile.ZIP_STORED)[index % 2])
+        else:
+            for name, data in patches:
+                (folder / name).write_bytes(data)
+
+    def patches(self, *words, **env):
+        done = subprocess.run([self.cli, 'patches', self.root / 'patches', self.drive, *words], capture_output=True,
+                              text=True, env={**os.environ, **env})
+        self.assertEqual((done.returncode, done.stderr), (0, ''))
+        return done.stdout.splitlines()
+
+    def two_patches(self):
+        """one by looking for bytes, one for just this version"""
+        self.patched = bytearray(self.game)
+        first = self.jmp([('one', *self.swap(5000, 12)), ('two', *self.swap(70000, 9, 2))], kind='Widescreen')
+        self.patched[90000:90004] = b'\1\2\3\4'
+        self.patched += b'the end'
+        second = self.jmp([('at', '15F90:01020304'), ('end', 'APPEND:' + b'the end'.hex())], zlib.crc32(self.game))
+        self.put_patches(first, second)
+
+    def test_patches_in_a_folder(self):
+        self.two_patches()
+        before = self.tree(self.folder)
+        self.assertEqual(self.patches()[0], 'patches 2')
+        lines = self.patches('0')
+        self.assertIn('rows 2 other 0 unsure 0 state 1 on 0 changed 0', lines[2])
+        self.assertEqual(lines[3:], ['[ ] 720p|somebody|a note', '[ ] Widescreen|somebody|a note'])
+        lines = self.patches('0', '11')
+        self.assertIn('after 0', lines[5])
+        self.assertEqual(self.content('default.xbe'), self.patched)
+        self.assertEqual(self.content('default-original.xbe'), self.game)
+        self.assertEqual(self.files(), ['default-original.txt', 'default-original.xbe', 'default.xbe', 'proteus-patches.txt'])
+        lines = self.patches('0', '01')         # it knows what is on, and starts from the player's own one
+        self.assertIn('state 3 on 1 changed 0', lines[2])
+        self.assertEqual(lines[3:5], ['[x] 720p|somebody|a note', '[x] Widescreen|somebody|a note'])
+        only = bytearray(self.patched[:len(self.game)])
+        only[90000:90004] = self.game[90000:90004]
+        self.assertEqual(self.content('default.xbe'), only)
+        self.patches('0', '00')
+        self.assertEqual(self.tree(self.folder), before)
+
+    def test_patches_in_an_image(self):
+        for way in (dict(), dict(kind='iso'), dict(cuts=(41, 200))):
+            with self.subTest(**way):
+                self.pack(**way)
+                self.two_patches()
+                before = self.tree(self.folder)
+                self.assertIn('after 0', self.patches('0', '11')[5])
+                self.assertInside(self.patched)
+                self.assertIn('state 3 on 1 changed 0', self.patches('0')[2])
+                self.patches('0', '00')
+                after = self.tree(self.folder)
+                self.assertEqual({name: data[:len(before[name])] for name, data in after.items()}, before)
+
+    def test_patches_and_a_recomp_of_one_game(self):
+        """the last one put in is the one that starts, and the player's own one is never lost"""
+        for packed in (False, True):
+            with self.subTest(packed=packed):
+                if packed:
+                    self.pack()
+                self.two_patches()
+                self.run_cli('build')
+                self.run_cli('on')
+                self.assertIn('after 0', self.patches('0', '11')[5])
+                self.assertInside(self.patched) if packed else self.assertEqual(self.content('default.xbe'), self.patched)
+                self.assertEqual(self.run_cli('build')[2], 'build 0 ready')
+                self.run_cli('on')
+                self.assertInside(self.custom) if packed else self.assertEqual(self.content('default.xbe'), self.custom)
+                self.assertRegex(self.patches('0')[2], 'changed 1')
+                self.patches('0', '00')
+                self.run_cli('remove')
+                if packed:
+                    self.assertInside(self.game)
+                else:
+                    self.assertEqual(self.files(), ['default.xbe'])
+                    self.assertEqual(self.content('default.xbe'), self.game)
+
+    def test_patches_that_do_not_fit(self):
+        self.patched = bytearray(self.game)
+        good = self.swap(5000, 12)
+        half = [('a', *good), ('b', '11' * 20, '22' * 20), ('c', *self.swap(6000, 12))]
+        for patch, says in (
+                (self.jmp([('at', '100:01')], 0x12345678), 'other 1 unsure 0'),             # another version
+                (self.jmp([('at', '100:01')]), 'other 0 unsure 1'),                         # any version, at a fixed place?
+                (self.jmp([('end', 'APPEND:01')]), 'other 0 unsure 1'),
+                (self.jmp([('x', '11' * 20, '22' * 20)]), 'other 1 unsure 0'),              # not in there
+                (self.jmp([('x', '00', '01')]), 'other 0 unsure 1'),                        # in there everywhere
+                (self.jmp([('x', good[0], good[1][2:])]), 'other 0 unsure 1'),              # shorter
+                (self.jmp([('x', good[0])]), 'other 0 unsure 1'),
+                (self.jmp([('x', '5G', '66')]), 'other 0 unsure 1'),
+                (self.jmp([('at', 'FFFFFFFF:01')], zlib.crc32(self.game)), 'other 1 unsure 0'),
+                (self.jmp([]), 'other 0 unsure 1'),
+                (self.jmp(half), 'rows 1 other 0')):
+            with self.subTest(patch=patch[1][-60:], says=says):
+                self.put_patches(patch)
+                lines = self.patches('0')
+                self.assertIn(says, lines[2])
+                self.assertEqual(self.files(), ['default.xbe'])
+        self.assertEqual(lines[3], '[ ] 720p (partly)|somebody|a note')
+
+    def test_patches_that_clash(self):
+        self.patched = bytearray(self.game)
+        one = self.jmp([('x', *self.swap(5000, 12))], kind='720p')
+        two = self.jmp([('x', *self.swap(5000, 12, 2))], kind='Widescreen')
+        far = self.jmp([('x', *self.swap(9000, 12, 3))], kind='480p')
+        crc = zlib.crc32(self.game)
+        over = self.jmp([('x', '1390:0102')], crc, kind='misc', notes='other')
+        self.put_patches(one, two, far, over)
+        before = self.tree(self.folder)
+        for on, says in (('0110', '720p and Widescreen do not go together'), ('0101', '720p and other do not go together'),
+                         ('1110', 'Widescreen does not go with the others that are on')):
+            lines = self.patches('0', on)
+            self.assertEqual(lines[7], says)
+            self.assertIn('after 100', lines[8])
+            self.assertEqual(self.tree(self.folder), before)
+        self.assertIn('after 0', self.patches('0', '1100')[7])
+
+    def test_parts_that_are_off(self):
+        self.patched = bytearray(self.game)
+        main = ('x', *self.swap(5000, 12))
+        without = bytes(self.patched)
+        self.put_patches(self.jmp([main, ('[-] more', *self.swap(9000, 12))]))
+        self.assertEqual(self.patches('0', '10')[3:5], ['[ ] 720p|somebody|a note', '  [ ] more|somebody|'])
+        self.assertEqual(self.content('default.xbe'), without)
+        self.patches('0', '11')
+        self.assertEqual(self.content('default.xbe'), self.patched)
+        self.assertEqual(self.patches('0')[4], '  [x] more|somebody|')
+
+    def test_what_the_notes_say(self):
+        self.patched = bytearray(self.game)
+        part = ('x', *self.swap(5000, 12))
+        for notes, says in (('Apply to "PD1.xbe", not "default.xbe"', None), ('upscaled, apply to HL2_XBOX.xbe, ok', None),
+                            ('Must be applied to "Morrowind.xbe" (not Default.xbe)', None),
+                            ('<br>Do not patch "default.xbe".<br>', None), ('Must replace original "default.xbe".', 'Must replace original "default.xbe".'),
+                            ('720p<br><b>nice</b><br>x < 3', '720p nice x < 3'), ('all 3 xbes', 'all 3 xbes'),
+                            ('n' * 3000, 'n' * 99), ('<' * 50 + '<b', '<' * 50)):
+            with self.subTest(notes=notes[:60]):
+                self.put_patches(self.jmp([part], notes=notes))
+                lines = self.patches('0')
+                self.assertIn('rows 1 other 0' if says else 'rows 0 other 1', lines[2])
+                self.assertEqual(lines[3:], [f'[ ] 720p|somebody|{says}'] if says else [])
+
+    def test_names_and_versions(self):
+        self.patched = bytearray(self.game)
+        patch = self.jmp([('x', *self.swap(5000, 12))], name='Wrong Name')
+        old = f'version={TITLE:08X}'.encode()
+        self.put_patches((patch[0], patch[1].replace(old, b'version=[00000001] + ' + old[8:])))
+        for name, title in (('zebra', TITLE), ('Yak (Usa)', TITLE), ('(x) y', TITLE), ('Prototype', 1)):
+            self.put_game(self.drive / 'Games' / name, xbe(9000, 3, title))
+        self.assertEqual([line.split('|')[1] for line in self.patches()[1:]], ['(x) y', 'A Game', 'Yak', 'zebra'])
+
+    def test_loose_patches_and_pf(self):
+        self.patched = bytearray(self.game)
+        old, new = self.swap(5000, 12)
+        head = f'# title: A Game\n# titleid: {TITLE:08X}\n# type: 720p patch\n# author: rocky\n\n'
+        struct.pack_into('<I', self.patched, CERTIFICATE + 0xA0, 0x80000007)
+        text = f'CP|default.xbe|default_720p.xbe\nHR|default_720p.xbe|1|{old}|{new}\nSR|default_720p.xbe|80000007\n'
+        self.put_patches(('a.pf', (head + text).encode()), packed=False)
+        self.assertEqual(self.patches('0', '1')[3], '[ ] 720p|rocky|')
+        self.assertEqual(self.content('default.xbe'), self.patched)
+        self.patches('0', '0')
+        for bad in ('RN|a.bin|b.bin\n', 'HR|other.xbe|1|00|01\n', 'RM|file.bin\n', 'HR|default_720p.xbe|1|0011|01\n', '|\n', 'XX|a\n'):
+            with self.subTest(bad=bad):
+                self.put_patches(('a.pf', (head + text + bad).encode()), packed=False)
+                self.assertIn('rows 0 other 0 unsure 1', self.patches('0')[2])
+
+    def test_broken_patches_from_other_people(self):
+        """nonsense in, nothing out of place"""
+        self.two_patches()
+        path = self.root / 'patches' / 'some.zip'
+        good, rng, before = path.read_bytes(), random.Random(4), self.tree(self.folder)
+        loose_one = self.jmp([('one', *self.swap(5000, 12))])[1]
+
+        def one(seed):
+            rng = random.Random(seed)
+            root = self.root / f'broken {seed}'
+            root.mkdir()
+            for name, data in (('some.zip', good), ('a.jmp', loose_one)):
+                data = bytearray(data)
+                for _ in range(rng.randrange(1, 6)):
+                    data[rng.randrange(len(data))] = rng.randrange(256)
+                (root / name).write_bytes(data[:rng.randrange(len(data))] if seed % 3 == 0 else data)
+            return subprocess.run([self.cli, 'patches', root, self.drive, '0'], capture_output=True, timeout=60)
+
+        with ThreadPoolExecutor(8) as pool:
+            for seed, done in enumerate(pool.map(one, range(120))):
+                self.assertEqual((seed, done.returncode, done.stderr), (seed, 0, b''))
+        self.assertEqual(self.tree(self.folder), before)
+        path.write_bytes(rng.randbytes(5000))
+        self.assertEqual(self.patches(), ['patches 0'])
+
+    def test_a_full_drive_or_a_power_cut_while_patching(self):
+        self.two_patches()
+        for packed in (False, True):
+            if packed:
+                self.pack()
+            before = self.tree(self.folder)
+            with self.subTest(packed=packed):
+                self.assertIn('after 2', self.patches('0', '11', RECOMP_FULL='100000')[5])
+                self.assertEqual(self.tree(self.folder), before)
+        for cut in range(1, 60):        # (in the image)
+            for name, data in before.items():
+                (self.folder / name).write_bytes(data)
+            (self.folder / 'proteus-patches.txt').unlink(missing_ok=True)
+            lines = self.patches('0', '11', RECOMP_CUT_WRITE=str(cut))
+            self.assertIn(images.files_of(self.pieces())['default.xbe'], (bytes(self.game), bytes(self.patched)))
+            self.patches('0', '00')     # and out again, whatever got in
+            self.assertEqual(images.files_of(self.pieces())['default.xbe'], bytes(self.game))
+            if len(lines) == 8:
+                break
+        self.assertGreater(cut, 8)
+        self.assertEqual(len(lines), 8)
+
+    def test_patched_without_its_note(self):
+        self.two_patches()
+        self.patches('0', '11')
+        (self.folder / 'proteus-patches.txt').unlink()
+        self.assertIn('on 1 changed 1', self.patches('0')[2])
+        self.patches('0', '00')
+        self.assertEqual(self.files(), ['default.xbe'])
+        self.assertEqual(self.content('default.xbe'), self.game)
+
+    def test_remembers_the_games_with_patches(self):
+        self.two_patches()
+        self.put_game(self.drive / 'Games' / 'Other', xbe(9000, 3, 0x11111111))     # nothing for that one
+        env = dict(PATCHES_LIST=str(self.root / 'list.txt'))
+        first = self.patches(**env)
+        self.assertEqual(len(first), 2)
+        self.assertEqual(self.patches(**env), [first[0], 'recalled', *first[1:]])
+        self.put_patches(self.jmp([('x', '00', '01')]))     # other patches: look again
+        self.assertNotIn('recalled', self.patches(**env))
+        (self.folder / 'default.xbe').unlink()
+        self.assertEqual(self.patches(**env), ['patches 1', 'recalled'])
 
     # ---------- disc images
 

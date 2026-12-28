@@ -43,7 +43,7 @@ int main(int count, char **words)
 		"A Name That Is As Long As They Can Get, Number", "WWWWWWWW MMMMMMMM WWWWWWWWW MMMMMMMM WWWWWWWWW" };
 	static recomp list[10];
 	static recomp_install installs[10];
-	view v = { list, installs, .recomps = 10, .version = "0.6", .grip = 1, .room = "F: 31.4 GB free", .what = "F:\\Homebrew" };
+	view v = { list, installs, .recomps = 10, .version = "0.7", .grip = 1, .room = "F: 31.4 GB free", .what = "F:\\Homebrew" };
 	static const char *const features[] = { "online story co-op, 2 players", "a full screen each",
 		"pick who u play as in every level", "maps from everybody, in the game", "ur maps under ur own name",
 		"WWWWWWWW MMMMMMMM WWWWWWWWW MMMMMMMM WWWWWWWWW" };
@@ -139,5 +139,45 @@ int main(int count, char **words)
 	shot(&v, "account_linked", 1000);
 	snprintf(v.link.name, sizeof(v.link.name), "WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW");
 	shot(&v, "account_long", 1000);
+	{
+		static patch_game games[12];
+		static patch_sheet sheet;
+		static const char *const labels[7] = { "480i fix", "720p", "720p, Silverrock", "widescreen", "60 FPS", "Header Edit - Limit RAM 64MB", "WWWWWWWW MMMMMMMM WWWWWWWWW MMMMMMMM WWWWWWWWW" };
+
+		v.patch_game = games;
+		v.link.step = LINKING_IDLE;
+		v.screen = PATCH_LIST, v.row = 0;
+		shot(&v, "patches_none", 1000);
+		v.patches = 676;
+		shot(&v, "patches_nogame", 1000);
+		for (i = 0; i < 12; i++)
+		{
+			snprintf(games[i].name, PATCH_NAME, "%s", names[i % 10]);
+			snprintf(games[i].folder, PATH_SIZE, "G:\\Games\\%s", names[i % 10]);
+			games[i].on = i % 3 == 1;
+		}
+		v.patch_games = 12, v.row = 4;
+		shot(&v, "patches_list", 1000);
+		snprintf(sheet.custom.name, RECOMP_NAME, "%s", names[1]);
+		sheet.rows = 7, sheet.crc = 0x407F66BC, v.sheet = &sheet, v.screen = PATCHES, v.row = 1;
+		for (i = 0; i < 7; i++)
+		{
+			snprintf(sheet.row[i].label, PATCH_NAME, "%s", labels[i]);
+			snprintf(sheet.row[i].author, PATCH_AUTHOR, i == 1 ? "CT24" : "Author Unknown");
+			sheet.row[i].parent = i == 5 ? 4 : -1, sheet.row[i].on = i == 1 || i == 3;
+			sheet.row[i].heavy = i == 1 || i == 2, sheet.row[i].more = i == 4;
+		}
+		snprintf(sheet.row[1].about, PATCH_ABOUT, "720p. Some slowdowns in dense areas.");
+		shot(&v, "patches", 1000);
+		sheet.changed = 1;
+		shot(&v, "patches_new", 1000);
+		v.outcome = WENT_WRONG;
+		snprintf(v.notice, sizeof(v.notice), "720p and widescreen, Nemesis2000 do not go together");
+		shot(&v, "patches_clash", 1000);
+		v.outcome = NOTHING, sheet.rows = 0, sheet.other = 2;
+		shot(&v, "patches_other", 1000);
+		v.screen = WORKING, v.unpacking = 0, v.percent = 40, v.what = "building the custom version";
+		shot(&v, "patches_work", 1000);
+	}
 	return 0;
 }

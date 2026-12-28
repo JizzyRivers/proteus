@@ -3,6 +3,7 @@
 #include "recomp.h"
 #include "sha256.h"
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 enum
@@ -353,6 +354,53 @@ static uint32_t xbe_title(source *game)
 		return 0;
 	certificate = number(chunk + 0x118) - number(chunk + 0x104);
 	return certificate <= size - 12 ? number(chunk + certificate + 8) : 0;
+}
+
+uint32_t recomp_title(const char *folder, const char *image_file)
+{
+	source game;
+	uint32_t title;
+
+	if (!open_source(&game, folder, image_file, "default.xbe"))
+		return 0;
+	title = xbe_title(&game);
+	close_source(&game);
+	return title;
+}
+
+int recomp_own(const recomp_install *install, uint32_t more, uint8_t **data, uint32_t *size,
+	uint32_t *room, progress_call progress)
+{
+	source game;
+	uint32_t at, length;
+	int error = RECOMP_OK;
+
+	*data = 0;
+	if (!open_source(&game, install->folder, install->image, install->away ? RECOMP_ORIGINAL : "default.xbe"))
+		return RECOMP_CANT_READ;
+	if (game.size < 0x178 || game.size > LONGEST || more > LONGEST)
+		error = RECOMP_CANT_READ;
+	else if (!(*data = malloc(game.size + more)))
+		error = RECOMP_NO_MEMORY;
+	for (at = 0; !error && at < game.size; at += length)
+	{
+		length = game.size - at < CHUNK ? game.size - at : CHUNK;
+		if (!read_source(&game, at, length))
+			error = RECOMP_CANT_READ;
+		else
+			memcpy(*data + at, chunk, length);
+		if (progress)
+			progress((int)((uint64_t)at * 100 / game.size), "reading your game");
+	}
+	*size = game.size;
+	*room = game.size + more;
+	close_source(&game);
+	if (error)
+	{
+		free(*data);
+		*data = 0;
+	}
+	return error;
 }
 
 void recomp_xbe_path(const recomp *list, const recomp_install *install, int custom, char *path)
@@ -888,14 +936,16 @@ static int copy_whole(const recomp_patch *patch, const target *result, progress_
 	uint8_t digest[32];
 	uint32_t at, length;
 	sha256 hash;
-	file from = file_open(patch->path);
-	int error = from && file_size(from) == patch->result_size ? RECOMP_OK : RECOMP_BAD_PATCH;
+	file from = patch->data ? 0 : file_open(patch->path);
+	int error = patch->data || (from && file_size(from) == patch->result_size) ? RECOMP_OK : RECOMP_BAD_PATCH;
 
 	sha256_begin(&hash);
 	for (at = 0; !error && at < patch->result_size; at += length)
 	{
 		length = patch->result_size - at < CHUNK ? patch->result_size - at : CHUNK;
-		if (!file_read(from, chunk, length))
+		if (patch->data)
+			memcpy(chunk, patch->data + at, length);
+		if (!patch->data && !file_read(from, chunk, length))
 			error = RECOMP_BAD_PATCH;
 		else if (!put(result, chunk, length))
 			error = RECOMP_CANT_WRITE;
@@ -1169,6 +1219,7 @@ const char *recomp_error(int error)
 	case RECOMP_WRONG_GAME: return "this is not the version of the game it needs";
 	case RECOMP_BAD_IMAGE: return "the game's image is damaged or a part is missing";
 	case RECOMP_IN_THE_WAY: return "another " RECOMP_ORIGINAL " is in the way";
+	case RECOMP_NO_MEMORY: return "this game is too big for the memory";
 	case RECOMP_STOPPED: return "stopped, and cleaned up";
 	default: return "the custom version is broken. install the launcher again";
 	}

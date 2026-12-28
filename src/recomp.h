@@ -23,6 +23,7 @@ typedef struct
 	uint8_t game_hash[32], result_hash[32];
 	uint32_t mask[RECOMP_MASKS][2];		/* offset, length */
 	int whole;		/* no patch but a complete xbe that is put next to the game, any version of it */
+	const uint8_t *data;	/* the complete xbe is here, not in a file (patches.h) */
 	char path[PATH_SIZE];
 } recomp_patch;
 
@@ -71,7 +72,8 @@ enum
 	RECOMP_BAD_PATCH,
 	RECOMP_BAD_IMAGE,
 	RECOMP_STOPPED,
-	RECOMP_IN_THE_WAY
+	RECOMP_IN_THE_WAY,
+	RECOMP_NO_MEMORY
 };
 
 /* reads every <folder>/<name>/recomp.ini; how many were good. Ones it cannot
@@ -120,6 +122,13 @@ int recomp_remove(const recomp *list, const recomp_install *install);
 /* the xbe to start: the custom one or the player's own. For an image it is the
 small one that starts the image, and that starts the one that is in use */
 void recomp_xbe_path(const recomp *list, const recomp_install *install, int custom, char *path);
+
+/* title id of the default.xbe in a folder, or inside an image. 0: no idea */
+uint32_t recomp_title(const char *folder, const char *image_file);
+
+/* the player's own xbe in memory, with room for more behind it. Free *data */
+int recomp_own(const recomp_install *install, uint32_t more, uint8_t **data, uint32_t *size,
+	uint32_t *room, progress_call progress);
 
 const char *recomp_error(int error);
 
