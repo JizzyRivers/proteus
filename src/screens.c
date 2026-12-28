@@ -463,7 +463,7 @@ static void draw_actions(int top, uint32_t color, const proteus *shape)
 
 static void draw_game(void)
 {
-	static const button list[] = { { "A", "choose" }, { "B", "back" }, { "BACK", "exit" } };
+	static const button list[] = { { "A", "pick" }, { "B", "back" }, { "BACK", "exit" }, { "X", "info" } };
 	/* where the drops start, and how long they are */
 	static const short drops[6][3] =
 		{ {502,190,40}, {536,232,58}, {576,212,34}, {548,272,30}, {480,262,26}, {470,352,30} };
@@ -527,7 +527,35 @@ static void draw_game(void)
 		text_fit(LEFT, y, ROOM, FACE_QUIET, 2, QUIET, install->image[0] ? "your image stays as it is"
 			: install->state != INSTALL_READY ? "your original is kept, you can switch back"
 			: install->on ? "on: your dashboard starts it" : "off: your dashboard starts the original");
-	finish(list, 3);
+	finish(list, mine->features || mine->nexts ? 4 : 3);
+}
+
+static int lines_of(int y, const char *title, const char (*lines)[RECOMP_LINE], int count, int high, uint32_t color)
+{
+	int i;
+
+	if (!count)
+		return y;
+	text(LEFT, y, FACE_ACTION, AMBER, title);
+	for (i = 0; i < count; i++)
+		text_fit(LEFT, y + high + 3 + i * high, ROOM, FACE_TEXT, 3, color, lines[i]);
+	return y + high + 3 + count * high + 8;
+}
+
+/* what the people who made it wrote about it in recomp.ini */
+static void draw_features(void)
+{
+	static const button list[] = { { "B", "back" }, { "BACK", "exit" } };
+	const recomp *mine = &v->list[v->installs[v->chosen].recomp];
+	const proteus *shape = him(LION);
+	int y, high = mine->features + mine->nexts > 8 ? 18 : 21;
+
+	picture(shape, -5, 2, 0, 0);
+	beard(shape);
+	text_fit(LEFT, 150, ROOM, FACE_NAME, 4, FOAM, mine->play);
+	y = lines_of(high == 18 ? 174 : 180, "in it", mine->feature, mine->features, high, FOAM);
+	lines_of(y, "coming up", mine->next, mine->nexts, high, mix(FOAM, SHEET, 0.25f));
+	finish(list, 2);
 }
 
 static void draw_working(void)
@@ -656,5 +684,6 @@ void screen_draw(const view *what, uint32_t now)
 	case GAME: draw_game(); break;
 	case WORKING: draw_working(); break;
 	case ACCOUNT: draw_account(); break;
+	case FEATURES: draw_features(); break;
 	}
 }

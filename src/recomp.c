@@ -232,6 +232,13 @@ static void copy_value(char *to, int size, const char *from)
 	snprintf(to, size, "%s", from);
 }
 
+/* only for show, so one too many is no reason to refuse the recomp */
+static void add_line(char (*lines)[RECOMP_LINE], int *count, int most, const char *value)
+{
+	if (*value && *count < most)
+		copy_value(lines[(*count)++], RECOMP_LINE, value);
+}
+
 static int load_recomp(recomp *into, const char *folder)
 {
 	static char ini[INI_SIZE];
@@ -277,6 +284,10 @@ static int load_recomp(recomp *into, const char *folder)
 			copy_value(into->version, sizeof(into->version), value);
 		else if (same_word(line, "file") && good_name(value))
 			copy_value(into->file, sizeof(into->file), value);
+		else if (same_word(line, "feature"))
+			add_line(into->feature, &into->features, RECOMP_FEATURES, value);
+		else if (same_word(line, "next"))
+			add_line(into->next, &into->nexts, RECOMP_NEXT, value);
 		else if (same_word(line, "title"))
 			copy_value(title, sizeof(title), value);
 		else if (same_word(line, "sha256"))

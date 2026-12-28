@@ -43,19 +43,31 @@ int main(int count, char **words)
 		"A Name That Is As Long As They Can Get, Number", "WWWWWWWW MMMMMMMM WWWWWWWWW MMMMMMMM WWWWWWWWW" };
 	static recomp list[10];
 	static recomp_install installs[10];
-	view v = { list, installs, .recomps = 10, .version = "0.4", .grip = 1, .room = "F: 31.4 GB free", .what = "F:\\Homebrew" };
+	view v = { list, installs, .recomps = 10, .version = "0.5", .grip = 1, .room = "F: 31.4 GB free", .what = "F:\\Homebrew" };
+	static const char *const features[] = { "online story co-op, 2 players", "a full screen each",
+		"pick who u play as in every level", "maps from everybody, in the game", "ur maps under ur own name",
+		"WWWWWWWW MMMMMMMM WWWWWWWWW MMMMMMMM WWWWWWWWW" };
+	static const char *const next[] = { "updates from inside proteus", "a picture for every game", "second line of it",
+		"A Line That Is As Long As They Can Get, Number" };
 	int i;
 
 	folder = count > 1 ? words[1] : ".";
 	for (i = 0; i < 10; i++)
 	{
 		snprintf(list[i].name, RECOMP_NAME, "%s", names[i]);
-		snprintf(list[i].play, RECOMP_NAME, i ? "Two boats" : "Online co-op");
+		snprintf(list[i].play, RECOMP_NAME, i ? "Two boats" : "TimeSplitters DX");
 		snprintf(list[i].version, 16, "%d", 9 - i);
 		installs[i].recomp = i;
 		installs[i].state = i ? (i + 2) % 5 : INSTALL_READY;
 		snprintf(installs[i].folder, PATH_SIZE, i > 7 ? "F:\\Games\\Another Folder\\%s" : "F:\\Homebrew\\%s", i ? names[i] : "TSFP-Online");
 	}
+	for (i = 0; i < 6; i++)
+		snprintf(list[9].feature[i], RECOMP_LINE, "%s", features[i]);
+	for (i = 0; i < 4; i++)
+		snprintf(list[9].next[i], RECOMP_LINE, "%s", next[i]);
+	memcpy(list[0].feature, list[9].feature, sizeof(list[0].feature));
+	memcpy(list[0].next, list[9].next, sizeof(list[0].next));
+	list[9].features = 6, list[9].nexts = 4, list[0].features = 5, list[0].nexts = 2;
 	v.screen = LOOKING, v.can_stop = 1, v.found = 7;
 	shot(&v, "looking", 2400);
 	v.screen = GAMES, v.can_stop = 0, v.found = 0;
@@ -71,7 +83,11 @@ int main(int count, char **words)
 	v.screen = GAME, v.row = 0, v.action_count = 4, installs[0].on = installs[0].away = 1;
 	v.actions[0] = PLAY_CUSTOM, v.actions[1] = PLAY_RETAIL, v.actions[2] = SWITCH, v.actions[3] = REMOVE;
 	shot(&v, "game", 1000);
+	v.screen = FEATURES;
+	shot(&v, "features", 1000);
 	v.chosen = 9;
+	shot(&v, "features_long", 1000);
+	v.screen = GAME;
 	shot(&v, "game_long", 1000);
 	v.chosen = 3, v.action_count = 1, v.actions[0] = PLAY_RETAIL;
 	shot(&v, "game_unknown", 1000);

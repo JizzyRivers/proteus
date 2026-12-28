@@ -22,7 +22,7 @@ test/testgame on E:, so all of it can be tried without a real game. */
 #include <string.h>
 #include <windows.h>
 
-#define VERSION "0.4"
+#define VERSION "0.5"
 
 /* what it found the last time (cannot be written on a disc: then it looks every time) */
 #define FOUND_FILE "D:\\found.txt"
@@ -483,6 +483,7 @@ static void press_account(int button)
 
 static void press(int button)
 {
+	const recomp *mine = &list[installs[now.chosen].recomp];
 	int rows = now.screen == GAMES ? now.found : now.action_count;
 
 	if (now.screen == ACCOUNT && button != SDL_CONTROLLER_BUTTON_BACK)
@@ -490,12 +491,23 @@ static void press(int button)
 		press_account(button);
 		return;
 	}
+	if (now.screen == FEATURES && button != SDL_CONTROLLER_BUTTON_BACK)
+	{
+		if (button == SDL_CONTROLLER_BUTTON_B)
+			now.screen = GAME;
+		return;
+	}
 	switch (button)
 	{
 	case SDL_CONTROLLER_BUTTON_DPAD_UP: if (rows) now.row = (now.row + rows - 1) % rows; break;
 	case SDL_CONTROLLER_BUTTON_DPAD_DOWN: if (rows) now.row = (now.row + 1) % rows; break;
 	case SDL_CONTROLLER_BUTTON_BACK: running = 0; break;
-	case SDL_CONTROLLER_BUTTON_X: if (now.screen == GAMES) look(now.found ? 1 : 2); break;
+	case SDL_CONTROLLER_BUTTON_X:
+		if (now.screen == GAMES)
+			look(now.found ? 1 : 2);
+		else if (now.screen == GAME && (mine->features || mine->nexts))
+			now.screen = FEATURES;
+		break;
 	/* (SDL's name for the white one) */
 	case SDL_CONTROLLER_BUTTON_LEFTSHOULDER: if (now.screen == GAMES) now.screen = ACCOUNT; break;
 	case SDL_CONTROLLER_BUTTON_B:

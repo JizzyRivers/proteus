@@ -6,11 +6,13 @@ no game files in here n none get downloaded. u need ur own copy of the game, rip
 
 **heads up: brand new.** timesplitters co-op set up n played from it on a real xbox. unpacking `.cci` / `.iso` only ran in xemu so far
 
+press **X** on a game to see whats in it n whats comin up
+
 ## games in it
 
 | game | what u get | ur copy |
 |---|---|---|
-| timesplitters future perfect | [online story co-op](https://github.com/JizzyRivers/TSFP-Online) | US |
+| timesplitters future perfect | [timesplitters dx](https://github.com/JizzyRivers/timesplitters-dx): online story co-op, shared mapmaker maps | US |
 
 ## how it works
 

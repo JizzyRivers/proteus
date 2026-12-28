@@ -11,20 +11,26 @@ recomps/tsfp/us.rcp
 
 ```
 name = TimeSplitters Future Perfect
-play = Online co-op
-version = 0.4
+play = TimeSplitters DX
+version = 10
 file = online.xbe
 patch = us.rcp
 patch = eu.rcp
+feature = online story co-op, 2 players
+next = the pal version
 ```
 
 | key | what |
 |---|---|
 | `name` | the game, 30 letters fit on the screen |
-| `play` | what ur version is called, shows up as "PLAY Online co-op". 22 letters fit |
+| `play` | what ur version is called, shows up as "play TimeSplitters DX". 22 letters fit |
 | `version` | just shown |
 | `file` | the xbe it makes next to `default.xbe`. letters, numbers, `. _ -`, ends in `.xbe`, 38 max. never `default.xbe` or `default-original.xbe`. **pick a name the game doesnt already use, it gets overwritten** |
 | `patch` | one per retail version of the game, up to 8 |
+| `feature` | one thing thats in it, up to 6 of these. X on the games page shows them. about 34 letters fit |
+| `next` | one thing ur working on, up to 4. only put stuff here ur really gonna do |
+
+the whole file has to stay under 4 kb. proteus 0.4 n older skip `feature` n `next`
 
 `;` or `#` starts a comment. if any patch in the folder is broken the whole recomp is left out
 

@@ -80,6 +80,13 @@ class Launcher(unittest.TestCase):
             lines.append(f'patch = {index}.rcp')
         (folder / 'recomp.ini').write_text('\r\n'.join(lines))
 
+    def test_lines(self):
+        ini = self.recomps / 'test' / 'recomp.ini'
+        ini.write_text(ini.read_text() + '\nfeature =\n' + ''.join(f'feature = f{i} = {i}\n' for i in range(9))
+                       + 'next = ' + 'n' * 90 + '\n' + 'next = soon\n' * 5)
+        self.assertEqual(self.run_cli(RECOMP_LINES='1'), ['recomps 1 bad 0'] + [f'feature f{i} = {i}' for i in range(6)]
+                         + ['next ' + 'n' * 47] + ['next soon'] * 3 + [f'retail|A Game|0|{self.folder}'])
+
     def run_cli(self, *words, **env):
         done = subprocess.run([self.cli, self.recomps, self.drive, *words], capture_output=True, text=True,
                               env={**os.environ, **env})

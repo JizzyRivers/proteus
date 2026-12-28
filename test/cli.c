@@ -30,6 +30,14 @@ int main(int count, char **words)
 	found = recomps_tidy(installs, found);
 	if (getenv("RECOMP_LIST"))
 		recomps_remember(list, recomps, installs, found, getenv("RECOMP_LIST"));
+	/* RECOMP_LINES: what it says about itself */
+	for (i = 0; i < recomps && getenv("RECOMP_LINES"); i++)
+	{
+		for (error = 0; error < list[i].features; error++)
+			printf("feature %s\n", list[i].feature[error]);
+		for (error = 0; error < list[i].nexts; error++)
+			printf("next %s\n", list[i].next[error]);
+	}
 	for (i = 0; i < found; i++)
 	{
 		printf("%s|%s|%d|%s\n", states[installs[i].state], list[installs[i].recomp].name,

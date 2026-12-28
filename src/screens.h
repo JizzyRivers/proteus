@@ -9,7 +9,7 @@ going on. test/preview.c makes pictures of them on a pc. */
 #include "linking.h"
 #include "recomp.h"
 
-enum { LOOKING, GAMES, GAME, WORKING, ACCOUNT };
+enum { LOOKING, GAMES, GAME, WORKING, ACCOUNT, FEATURES };
 enum { UNPACK, SET_UP, PLAY_CUSTOM, PLAY_RETAIL, SWITCH, REMOVE, ACTIONS };
 /* how the last thing it did went: he shows it */
 enum { NOTHING, WENT_WELL, WENT_WRONG };

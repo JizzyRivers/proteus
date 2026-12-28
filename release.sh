@@ -4,7 +4,7 @@
 #   ./release.sh [folder of another recomp, with its recomp.ini] ...
 set -e
 cd "$(dirname "$0")"
-tsfp=https://github.com/JizzyRivers/TSFP-Online
+tsfp=https://github.com/JizzyRivers/timesplitters-dx
 version=$(sed -n 's/^#define VERSION "\(.*\)"/\1/p' src/main.c)
 
 ./build.sh >/dev/null
@@ -13,9 +13,9 @@ get() {
   [ -f "out/downloads/$1" ] || curl -fsSL -o "out/downloads/$1" "$3"
   echo "$2  out/downloads/$1" | sha256sum -c --quiet
 }
-get tsfp/us.rcp f8842b128ac9f6d95efc5aa9d473a08bfe6420fe5414ce6874e0eb6dce45d450 "$tsfp/releases/download/build-9/us.rcp"
-get tsfp/recomp.ini 950f107b91b8017d8ad08a20da1e60b5c95b507981396c72a30fea7d483c09cb "$tsfp/releases/download/build-9/recomp.ini"
-get tsfp/NOTICE.md 77e017935f164a6a784823e60647b3eebfc427d20a7fd672217ff9a96f7d859d "$tsfp/raw/build-9/NOTICE.md"
+get tsfp/us.rcp f7b02529fa947109e046a285ff327f9e30506fe12093731c94730fd6c55a6ad1 "$tsfp/releases/download/build-10/us.rcp"
+get tsfp/recomp.ini 9876b76b8e0552fb843ed0dd0426991b1b9fd82ebc330bf25f76aa79446d366a "$tsfp/releases/download/build-10/recomp.ini"
+get tsfp/NOTICE.md 77e017935f164a6a784823e60647b3eebfc427d20a7fd672217ff9a96f7d859d "$tsfp/raw/build-10/NOTICE.md"
 python3 - "$version" "$@" <<'PY'
 import hashlib
 import sys
