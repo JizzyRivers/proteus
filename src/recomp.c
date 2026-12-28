@@ -219,7 +219,7 @@ static int good_name(const char *name)
 
 	/* (42 is the longest name on the console's drive, and ".new" is added) */
 	if (length < 5 || length > 38 || name[0] == '.' || !same_word(name + length - 4, ".xbe")
-		|| same_word(name, "default.xbe"))
+		|| same_word(name, "default.xbe") || same_word(name, RECOMP_ORIGINAL))
 		return 0;
 	for (i = 0; i < length; i++)
 		if (!strchr("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-", name[i]))
@@ -336,8 +336,62 @@ static uint32_t xbe_title(source *game)
 
 void recomp_xbe_path(const recomp *list, const recomp_install *install, int custom, char *path)
 {
-	if (!join(path, install->folder, custom ? list[install->recomp].file : "default.xbe"))
+	const char *name = custom ? install->on ? "default.xbe" : list[install->recomp].file
+		: install->away ? RECOMP_ORIGINAL : "default.xbe";
+
+	if (!join(path, install->folder, name))
 		path[0] = 0;
+}
+
+/* the power went out halfway a switch: the player's own one comes back */
+static void mend(const char *folder)
+{
+	char path[PATH_SIZE], original[PATH_SIZE];
+
+	if (join(path, folder, "default.xbe") && join(original, folder, RECOMP_ORIGINAL)
+		&& !file_exists(path) && file_exists(original))
+		file_move(original, path);
+}
+
+/* Is default.xbe a custom version that was put there? And what was its own
+name. The note has its hash too: when somebody has copied another default.xbe
+over it, that one is theirs */
+static int switched(const char *folder, char name[RECOMP_FILE], progress_call progress)
+{
+	static const char digits[] = "0123456789abcdef";
+	char path[PATH_SIZE], text[RECOMP_FILE + 66];
+	uint8_t digest[32];
+	uint32_t size;
+	file note;
+	int i, length, good;
+
+	if (!join(path, folder, RECOMP_ORIGINAL) || !file_exists(path)
+		|| !join(path, folder, RECOMP_NOTE) || !(note = file_open(path)))
+		return 0;
+	size = file_size(note);
+	size = size < sizeof(text) - 1 ? size : sizeof(text) - 1;
+	good = file_read(note, text, size);
+	file_close(note);
+	text[good ? size : 0] = 0;
+	for (length = 0; text[length] && text[length] != ' '; length++)
+		;
+	if (length >= RECOMP_FILE || strlen(text + length) < 65)
+		return 0;
+	memcpy(name, text, length);
+	name[length] = 0;
+	if (!good_name(name) || !join(path, folder, "default.xbe")
+		|| !hash_file(path, digest, progress, "checking your game"))
+		return 0;
+	for (i = 0; i < 64; i++)
+		if (text[length + 1 + i] != digits[digest[i / 2] >> (i & 1 ? 0 : 4) & 15])
+			return 0;
+	return 1;
+}
+
+static void see_names(const recomp *list, recomp_install *install, int away, const char *name)
+{
+	install->away = away;
+	install->on = away && same_word(name, list[install->recomp].file);
 }
 
 static int check(const recomp *list, recomp_install *install, source *game, progress_call progress)
@@ -351,9 +405,17 @@ static int check(const recomp *list, recomp_install *install, source *game, prog
 	install->patch = -1;
 	for (i = 0; i < mine->patches; i++)
 	{
-		if (mine->patch[i].whole || (mine->patch[i].game_size == game->size
-			&& hash_source(game, &mine->patch[i], digest, progress, "CHECKING YOUR GAME")
-			&& !memcmp(digest, mine->patch[i].game_hash, 32)))
+		/* a complete xbe goes with any version of the game, but never with
+		itself: then the player's own one is gone, and this is not it */
+		if (mine->patch[i].whole && (install->image[0] || (hash_source(game, 0, digest, progress, "checking your game")
+			&& memcmp(digest, mine->patch[i].result_hash, 32))))
+		{
+			install->patch = i;
+			break;
+		}
+		if (!mine->patch[i].whole && mine->patch[i].game_size == game->size
+			&& hash_source(game, &mine->patch[i], digest, progress, "checking your game")
+			&& !memcmp(digest, mine->patch[i].game_hash, 32))
 		{
 			install->patch = i;
 			break;
@@ -362,7 +424,7 @@ static int check(const recomp *list, recomp_install *install, source *game, prog
 	if (install->patch < 0)
 	{
 		/* shown, so that somebody can ask for it to be added */
-		if (!hash_source(game, 0, install->hash, progress, "CHECKING YOUR GAME"))
+		if (!hash_source(game, 0, install->hash, progress, "checking your game"))
 			memset(install->hash, 0, 32);
 		return install->state;
 	}
@@ -373,7 +435,7 @@ static int check(const recomp *list, recomp_install *install, source *game, prog
 	if (file_exists(path))
 	{
 		install->state = INSTALL_OLD;
-		if (hash_file(path, digest, progress, "CHECKING THE CUSTOM VERSION")
+		if (hash_file(path, digest, progress, "checking the custom version")
 			&& !memcmp(digest, mine->patch[install->patch].result_hash, 32))
 			install->state = INSTALL_READY;
 	}
@@ -383,10 +445,14 @@ static int check(const recomp *list, recomp_install *install, source *game, prog
 int recomp_check(const recomp *list, recomp_install *install, progress_call progress)
 {
 	source game;
+	char name[RECOMP_FILE];
 
 	install->state = INSTALL_UNKNOWN;
 	install->patch = -1;
-	if (open_source(&game, install->folder, install->image, "default.xbe"))
+	if (!install->image[0])
+		mend(install->folder);
+	see_names(list, install, !install->image[0] && switched(install->folder, name, progress), name);
+	if (open_source(&game, install->folder, install->image, install->away ? RECOMP_ORIGINAL : "default.xbe"))
 	{
 		check(list, install, &game, progress);
 		close_source(&game);
@@ -400,10 +466,15 @@ static int look_at(const recomp *list, int count, const char *folder, const char
 {
 	source game;
 	uint32_t title;
-	int i, j;
+	char name[RECOMP_FILE];
+	int i, j, away;
 
-	if (strlen(image_file) >= sizeof(installs->image)
-		|| !open_source(&game, folder, image_file, "default.xbe"))
+	if (strlen(image_file) >= sizeof(installs->image))
+		return found;
+	if (!image_file[0])
+		mend(folder);
+	away = !image_file[0] && switched(folder, name, progress);
+	if (!open_source(&game, folder, image_file, away ? RECOMP_ORIGINAL : "default.xbe"))
 		return found;
 	title = xbe_title(&game);
 	for (i = 0; title && i < count && found < size; i++)
@@ -416,6 +487,7 @@ static int look_at(const recomp *list, int count, const char *folder, const char
 		installs[found].recomp = i;
 		strcpy(installs[found].folder, folder);
 		strcpy(installs[found].image, image_file);
+		see_names(list, &installs[found], away, name);
 		if (game.from)
 			file_seek(game.from, 0);
 		check(list, &installs[found], &game, progress);
@@ -464,6 +536,8 @@ static int find(const recomp *list, int count, const char *folder, int depth, in
 		found = look_at(list, count, folder, name, installs, found, size, progress);
 	}
 	folder_stop(&state);
+	if (!images)
+		mend(folder);
 	if (file_exists(path))		/* a game: no more games inside it */
 		return images ? found : look_at(list, count, folder, "", installs, found, size, progress);
 	if (!depth)
@@ -739,7 +813,7 @@ static int write_result(const recomp_patch *patch, file game, file result, progr
 				sha256_add(&result_hash, chunk, part);
 		}
 		if (progress)
-			progress((int)((uint64_t)at * 100 / end), "BUILDING THE CUSTOM VERSION");
+			progress((int)((uint64_t)at * 100 / end), "building the custom version");
 	}
 	file_close(todo.in.from);
 	if (error)
@@ -769,7 +843,7 @@ static int copy_whole(const recomp_patch *patch, file result, progress_call prog
 			error = RECOMP_CANT_WRITE;
 		sha256_add(&hash, chunk, length);
 		if (progress)
-			progress((int)((uint64_t)at * 100 / patch->result_size), "COPYING THE CUSTOM VERSION");
+			progress((int)((uint64_t)at * 100 / patch->result_size), "copying the custom version");
 	}
 	if (from)
 		file_close(from);
@@ -777,7 +851,7 @@ static int copy_whole(const recomp_patch *patch, file result, progress_call prog
 	return error ? error : memcmp(digest, patch->result_hash, 32) ? RECOMP_BAD_PATCH : RECOMP_OK;
 }
 
-int recomp_build(const recomp *list, const recomp_install *install, progress_call progress)
+static int build(const recomp *list, const recomp_install *install, progress_call progress)
 {
 	const recomp_patch *patch;
 	char game_path[PATH_SIZE], path[PATH_SIZE], new_path[PATH_SIZE];
@@ -810,7 +884,7 @@ int recomp_build(const recomp *list, const recomp_install *install, progress_cal
 	if (!file_close(result) && !error)
 		error = RECOMP_CANT_WRITE;
 	/* what the drive has, not what was sent to it */
-	if (!error && (!hash_file(new_path, digest, progress, "CHECKING IT")
+	if (!error && (!hash_file(new_path, digest, progress, "checking it")
 		|| memcmp(digest, patch->result_hash, 32)))
 		error = RECOMP_CANT_WRITE;
 	if (!error && !file_move(new_path, path))
@@ -820,12 +894,124 @@ int recomp_build(const recomp *list, const recomp_install *install, progress_cal
 	return error;
 }
 
+/* ---------- which one is default.xbe */
+
+static int put_back(const char *folder, const char *name)
+{
+	char path[PATH_SIZE], original[PATH_SIZE], custom[PATH_SIZE], note[PATH_SIZE];
+
+	if (!join(path, folder, "default.xbe") || !join(original, folder, RECOMP_ORIGINAL)
+		|| !join(custom, folder, name) || !join(note, folder, RECOMP_NOTE)
+		|| !file_move(path, custom))
+		return RECOMP_CANT_WRITE;
+	if (!file_move(original, path))
+	{
+		file_move(custom, path);
+		return RECOMP_CANT_WRITE;
+	}
+	file_delete(note);
+	return RECOMP_OK;
+}
+
+static int write_note(const char *path, const char *name, const uint8_t digest[32])
+{
+	char text[512];
+	int i, length = snprintf(text, sizeof(text), "%s ", name), good;
+	file note = file_create(path);
+
+	if (!note)
+		return 0;
+	for (i = 0; i < 32; i++)
+		length += snprintf(text + length, sizeof(text) - length, "%02x", digest[i]);
+	length += snprintf(text + length, sizeof(text) - length,
+		"\r\n\r\ndefault.xbe is a custom version, put there by Proteus.\r\n"
+		"Your own one is " RECOMP_ORIGINAL ", nothing in it was changed.\r\n"
+		"Proteus can switch them. By hand: rename default.xbe to %s\r\n"
+		"and " RECOMP_ORIGINAL " to default.xbe.\r\n", name);
+	good = file_write(note, text, length);
+	return file_close(note) && good;
+}
+
+int recomp_use(const recomp *list, const recomp_install *install, int custom, progress_call progress)
+{
+	const char *folder = install->folder, *file = list[install->recomp].file;
+	char name[RECOMP_FILE], path[PATH_SIZE], original[PATH_SIZE], mine[PATH_SIZE], note[PATH_SIZE];
+	uint8_t digest[32], other_digest[32];
+	int error;
+
+	if (install->image[0])
+		return RECOMP_WRONG_GAME;
+	mend(folder);
+	if (switched(folder, name, progress))
+	{
+		if (custom && same_word(name, file))
+			return RECOMP_OK;
+		if ((error = put_back(folder, name)))
+			return error;
+	}
+	if (!custom)
+		return RECOMP_OK;
+	if (install->patch < 0)
+		return RECOMP_WRONG_GAME;
+	if (!join(path, folder, "default.xbe") || !join(original, folder, RECOMP_ORIGINAL)
+		|| !join(mine, folder, file) || !join(note, folder, RECOMP_NOTE))
+		return RECOMP_CANT_WRITE;
+	if (file_exists(original))
+	{
+		/* one that is not in use: only fine if it is the same */
+		if (!hash_file(path, digest, progress, "checking your game")
+			|| !hash_file(original, other_digest, progress, "checking your game")
+			|| memcmp(digest, other_digest, 32))
+			return RECOMP_IN_THE_WAY;
+		if (!file_delete(original))
+			return RECOMP_CANT_WRITE;
+	}
+	if (!hash_file(mine, digest, progress, "checking the custom version"))
+		return RECOMP_CANT_READ;
+	/* the note first: without the original beside it, it means nothing */
+	if (!write_note(note, file, digest) || !file_move(path, original))
+	{
+		file_delete(note);
+		return RECOMP_CANT_WRITE;
+	}
+	if (!file_move(mine, path))
+	{
+		file_move(original, path);
+		file_delete(note);
+		return RECOMP_CANT_WRITE;
+	}
+	return RECOMP_OK;
+}
+
+int recomp_build(const recomp *list, const recomp_install *install, progress_call progress)
+{
+	recomp_install beside = *install;
+	const recomp *mine = &list[install->recomp];
+	char path[PATH_SIZE], made[PATH_SIZE], note[PATH_SIZE];
+	int error;
+
+	if (!install->on)
+		return build(list, install, progress);
+	/* an update of the one in use. First next to it: until that is good, nothing
+	changes. From the moment the old one is gone, mend() gives the original back */
+	beside.on = 0;
+	if ((error = build(list, &beside, progress)))
+		return error;
+	if (join(path, install->folder, "default.xbe") && join(made, install->folder, mine->file)
+		&& join(note, install->folder, RECOMP_NOTE) && file_delete(path)
+		&& write_note(note, mine->file, mine->patch[install->patch].result_hash) && file_move(made, path))
+		return RECOMP_OK;
+	mend(install->folder);
+	return RECOMP_CANT_WRITE;
+}
+
 int recomp_remove(const recomp *list, const recomp_install *install)
 {
 	char path[PATH_SIZE];
 
-	recomp_xbe_path(list, install, 1, path);
-	return !install->image[0] && path[0] && file_delete(path);
+	if (install->image[0] || (install->on && recomp_use(list, install, 0, 0)))
+		return 0;
+	return join(path, install->folder, list[install->recomp].file) && file_delete(path);
 }
 
 const char *recomp_error(int error)
@@ -837,6 +1023,7 @@ const char *recomp_error(int error)
 	case RECOMP_CANT_WRITE: return "could not write it. is the drive full?";
 	case RECOMP_WRONG_GAME: return "this is not the version of the game it needs";
 	case RECOMP_BAD_IMAGE: return "the game's image is damaged or a part is missing";
+	case RECOMP_IN_THE_WAY: return "another " RECOMP_ORIGINAL " is in the way";
 	case RECOMP_STOPPED: return "stopped, and cleaned up";
 	default: return "the custom version is broken. install the launcher again";
 	}

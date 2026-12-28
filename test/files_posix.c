@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: BSD-2-Clause OR CC0-1.0
 
 FILES_POSIX.C: files.h for the tests. RECOMP_FULL=n makes the drive full after
-n written bytes. */
+n written bytes, RECOMP_CUT=n: the power goes out at renaming number n. */
 
 #include "../src/files.h"
 #include <dirent.h>
@@ -47,7 +47,16 @@ uint32_t file_size(file handle)
 int file_close(file handle) { return !fclose(handle); }
 int file_exists(const char *path) { return !access(path, F_OK); }
 int file_delete(const char *path) { return !unlink(path); }
-int file_move(const char *from, const char *to) { return !rename(from, to); }
+
+int file_move(const char *from, const char *to)
+{
+	static int moves;
+	const char *cut = getenv("RECOMP_CUT");
+
+	if (cut && ++moves == atoi(cut))
+		exit(0);
+	return !rename(from, to);
+}
 
 int folder_next(void **state, const char *path, int files, char *name, int size)
 {

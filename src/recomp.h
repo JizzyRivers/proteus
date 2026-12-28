@@ -2,7 +2,8 @@
 
 RECOMP.H: the part with no screen: which recomps there are, which games on the
 drive they fit, and building the custom xbe out of the player's own one.
-Never writes to the player's own xbe. docs/FORMAT.md has the files. */
+Never writes to the player's own xbe, only gives it another name when the custom
+one has to be the game's default.xbe. docs/FORMAT.md has the files. */
 
 #ifndef RECOMP_H
 #define RECOMP_H
@@ -46,8 +47,14 @@ typedef struct
 	int recomp, patch, state;
 	char folder[PATH_SIZE];		/* no slash at the end */
 	char image[64];				/* its file in that folder, "" when it is a normal folder */
-	uint8_t hash[32];			/* of default.xbe as it is */
+	uint8_t hash[32];			/* of the player's own xbe as it is */
+	int away;		/* a custom version is default.xbe now, the player's own one has RECOMP_ORIGINAL for a name */
+	int on;			/* and it is this recomp's */
 } recomp_install;
+
+/* while a custom version is default.xbe. The note says which one it is */
+#define RECOMP_ORIGINAL "default-original.xbe"
+#define RECOMP_NOTE "default-original.txt"
 
 enum
 {
@@ -57,7 +64,8 @@ enum
 	RECOMP_WRONG_GAME,
 	RECOMP_BAD_PATCH,
 	RECOMP_BAD_IMAGE,
-	RECOMP_STOPPED
+	RECOMP_STOPPED,
+	RECOMP_IN_THE_WAY
 };
 
 /* reads every <folder>/<name>/recomp.ini; how many were good. Ones it cannot
@@ -94,6 +102,12 @@ uint64_t recomp_room(const recomp_install *install);
 int recomp_unpack(const recomp *list, recomp_install *install, const char *where,
 	progress_call progress);
 
+/* which one is the game's default.xbe, so what any dashboard starts: this custom
+version (it has to be ready) or the player's own. Only names change. Do
+recomp_check after it */
+int recomp_use(const recomp *list, const recomp_install *install, int custom, progress_call progress);
+
+/* the player's own is default.xbe again after it */
 int recomp_remove(const recomp *list, const recomp_install *install);
 
 /* the xbe to start: the custom one or the player's own */

@@ -1,0 +1,115 @@
+/* SPDX-License-Identifier: BSD-2-Clause OR CC0-1.0
+
+PREVIEW.C: pictures of every screen without an Xbox, and how long they take.
+
+  cc -O2 -Isrc -Wa,-Isrc -o preview test/preview.c src/screens.c src/proteus.c src/draw.c -lm
+  ./preview FOLDER      writes .bmp files */
+
+#include "draw.h"
+#include "screens.h"
+
+#include <stdio.h>
+#include <string.h>
+#include <time.h>
+
+static const char *folder;
+static uint32_t now = 1000;
+
+static void shot(const view *v, const char *name, int wait)
+{
+	static const uint8_t header[54] = { 'B', 'M', [2] = 0x36, 0xC0, 0x12, [10] = 54, [14] = 40,
+		[18] = WIDTH & 255, WIDTH >> 8, [22] = HEIGHT & 255, HEIGHT >> 8, [26] = 1, [28] = 32 };
+	char path[300];
+	FILE *out;
+	int y, frames;
+	clock_t start = clock();
+
+	for (frames = 0; frames * 20 < wait; frames++, now += 20)
+		screen_draw(v, now);
+	snprintf(path, sizeof(path), "%s/%s.bmp", folder, name);
+	printf("%-12s %.3f ms\n", name, (clock() - start) * 1000.0 / CLOCKS_PER_SEC / frames);
+	if (!(out = fopen(path, "wb")))
+		return;
+	fwrite(header, 1, 54, out);
+	for (y = HEIGHT - 1; y >= 0; y--)
+		fwrite(canvas[y], 4, WIDTH, out);
+	fclose(out);
+}
+
+int main(int count, char **words)
+{
+	static const char *const names[10] = { "TimeSplitters Future Perfect", "Dog Colonel", "Eleven Lamps", "Harbour Nine",
+		"Moth Circuit", "Night Ferry", "Paper Submarine", "Small Gods of Golf",
+		"A Name That Is As Long As They Can Get, Number", "WWWWWWWW MMMMMMMM WWWWWWWWW MMMMMMMM WWWWWWWWW" };
+	static recomp list[10];
+	static recomp_install installs[10];
+	view v = { list, installs, .recomps = 10, .version = "0.4", .grip = 1, .room = "F: 31.4 GB free", .what = "F:\\Homebrew" };
+	int i;
+
+	folder = count > 1 ? words[1] : ".";
+	for (i = 0; i < 10; i++)
+	{
+		snprintf(list[i].name, RECOMP_NAME, "%s", names[i]);
+		snprintf(list[i].play, RECOMP_NAME, i ? "Two boats" : "Online co-op");
+		snprintf(list[i].version, 16, "%d", 9 - i);
+		installs[i].recomp = i;
+		installs[i].state = i ? (i + 2) % 5 : INSTALL_READY;
+		snprintf(installs[i].folder, PATH_SIZE, i > 7 ? "F:\\Games\\Another Folder\\%s" : "F:\\Homebrew\\%s", i ? names[i] : "TSFP-Online");
+	}
+	v.screen = LOOKING, v.can_stop = 1, v.found = 7;
+	shot(&v, "looking", 2400);
+	v.screen = GAMES, v.can_stop = 0, v.found = 0;
+	shot(&v, "none", 1000);
+	v.found = 1;
+	shot(&v, "home", 1000);
+	v.found = 10, v.row = 4;
+	shot(&v, "list", 1000);
+	v.row = 9, v.bad = 2;
+	shot(&v, "list_end", 1000);
+	v.row = 7;
+	shot(&v, "list_move", 60);
+	v.screen = GAME, v.row = 0, v.action_count = 4, installs[0].on = installs[0].away = 1;
+	v.actions[0] = PLAY_CUSTOM, v.actions[1] = PLAY_RETAIL, v.actions[2] = SWITCH, v.actions[3] = REMOVE;
+	shot(&v, "game", 1000);
+	v.chosen = 9;
+	shot(&v, "game_long", 1000);
+	v.chosen = 3, v.action_count = 1, v.actions[0] = PLAY_RETAIL;
+	shot(&v, "game_unknown", 1000);
+	v.chosen = 0;
+	v.screen = WORKING, v.unpacking = v.can_stop = 1, v.what = "igcs_02s.pak";
+	for (i = 1; i < 100; i += 16)
+	{
+		char name[16];
+
+		v.percent = i;
+		v.muted = i > 50;
+		v.grip = i == 65 ? 0.4f : 1;
+		snprintf(name, sizeof(name), "working%02d", i);
+		shot(&v, name, 1000);
+	}
+	v.percent = 1;
+	shot(&v, "turning", 360);
+	v.screen = GAME, v.outcome = WENT_WELL, v.unpacking = v.muted = 0, v.action_count = 4, v.actions[0] = PLAY_CUSTOM;
+	snprintf(v.title, sizeof(v.title), "unpacked, ready");
+	snprintf(v.notice, sizeof(v.notice), "next time it starts at once");
+	shot(&v, "success", 1000);
+	v.outcome = WENT_WRONG;
+	snprintf(v.title, sizeof(v.title), "he got away");
+	snprintf(v.notice, sizeof(v.notice), "the game's image is damaged or a part is missing");
+	shot(&v, "error", 1000);
+	v.screen = ACCOUNT, v.outcome = NOTHING;
+	shot(&v, "account", 1000);
+	v.link.step = LINKING_BUSY;
+	snprintf(v.link.words, sizeof(v.link.words), "asking the store for a code");
+	shot(&v, "account_busy", 1000);
+	v.link.step = LINKING_CODE;
+	snprintf(v.link.code, sizeof(v.link.code), "WMWQGM");
+	shot(&v, "account_code", 1500);
+	v.link.step = LINKING_FAILED;
+	snprintf(v.link.words, sizeof(v.link.words), "this version cannot link yet, get the newest one");
+	shot(&v, "account_failed", 1000);
+	v.link.step = LINKING_IDLE;
+	snprintf(v.link.user, sizeof(v.link.user), "SomebodyWithAVeryLongName WWWWW");
+	shot(&v, "account_linked", 1000);
+	return 0;
+}

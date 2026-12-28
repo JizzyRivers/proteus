@@ -1,7 +1,8 @@
 SPDX-License-Identifier: BSD-2-Clause OR CC0-1.0
 
 Take either one. CC0: https://creativecommons.org/publicdomain/zero/1.0/
-The font (src/font8x8_basic.h) is public domain.
+Only the letters are somebody else's: src/letters.bin is made from the fonts Archivo
+and Rakkas, under the SIL Open Font License 1.1. Both licenses are in fonts/.
 
 Copyright (c) 2026 JizzyRivers
 

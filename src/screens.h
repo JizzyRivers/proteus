@@ -1,0 +1,42 @@
+/* SPDX-License-Identifier: BSD-2-Clause OR CC0-1.0
+
+SCREENS.H: every screen of the launcher, drawn from a description of what is
+going on. test/preview.c makes pictures of them on a pc. */
+
+#ifndef SCREENS_H
+#define SCREENS_H
+
+#include "linking.h"
+#include "recomp.h"
+
+enum { LOOKING, GAMES, GAME, WORKING, ACCOUNT };
+enum { UNPACK, SET_UP, PLAY_CUSTOM, PLAY_RETAIL, SWITCH, REMOVE, ACTIONS };
+/* how the last thing it did went: he shows it */
+enum { NOTHING, WENT_WELL, WENT_WRONG };
+
+typedef struct
+{
+	const recomp *list;
+	const recomp_install *installs;
+	int recomps, bad, found;
+	int screen, row, chosen;
+	int actions[ACTIONS], action_count;
+	int outcome;
+	char title[32], notice[80];
+	/* while it is busy: percent, below 0 for no idea */
+	int percent, unpacking, can_stop;
+	const char *what;
+	float grip;				/* 1, going to 0 while B is held */
+	int muted;
+	linking_state link;		/* the account on xboxhomebrew.store */
+	char room[24];			/* on the drive of the game */
+	const char *version;
+} view;
+
+/* now: a clock in milliseconds */
+void screen_draw(const view *what, uint32_t now);
+
+/* which of his shapes belongs to how far it is, 0 to 6 */
+int screen_shape(int percent);
+
+#endif

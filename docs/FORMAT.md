@@ -23,7 +23,7 @@ patch = eu.rcp
 | `name` | the game, 30 letters fit on the screen |
 | `play` | what ur version is called, shows up as "PLAY Online co-op". 22 letters fit |
 | `version` | just shown |
-| `file` | the xbe it makes next to `default.xbe`. letters, numbers, `. _ -`, ends in `.xbe`, 38 max. never `default.xbe`. **pick a name the game doesnt already use, it gets overwritten** |
+| `file` | the xbe it makes next to `default.xbe`. letters, numbers, `. _ -`, ends in `.xbe`, 38 max. never `default.xbe` or `default-original.xbe`. **pick a name the game doesnt already use, it gets overwritten** |
 | `patch` | one per retail version of the game, up to 8 |
 
 `;` or `#` starts a comment. if any patch in the folder is broken the whole recomp is left out
@@ -43,6 +43,7 @@ sha256 = <sha-256 of myrecomp.xbe>
 ## what ur xbe has to do
 
 - find its files on `D:`. thats the game folder, same as retail
+- run under any name. its `default.xbe` while its switched on (thats how the dashboard starts it) n `file` while its off. the retail one is `default-original.xbe` while urs is on, so dont open either of them by name
 - saves: with the same title id as retail u share its saves, so dont change the save format. or use ur own title id n u get ur own saves
 
 ## the .rcp file

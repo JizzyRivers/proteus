@@ -1,6 +1,6 @@
 # proteus
 
-same game, different shape. one app for ur og xbox that plays recomps n custom versions of games u already own. it finds ur own copy on the hard drive, builds the custom version right next to it, n lets u start either one
+same game, different shape. one app for ur og xbox that plays recomps n custom versions of games u already own. it finds ur own copy on the hard drive, builds the custom version right next to it, n from then on ur dashboard starts that one. switch back to the original whenever u want
 
 no game files in here n none get downloaded. u need ur own copy of the game, ripped to the hard drive
 
@@ -18,12 +18,27 @@ no game files in here n none get downloaded. u need ur own copy of the game, rip
    - `.cci` n `.iso` images work too, whole or split (`.1.cci`, `.2.cci`). it unpacks them to a normal folder first, once, so u need the room for it. the image stays as it is
    - it remembers what it found, press X to look again. if ur game isnt showing up it can look inside every single image, that takes a while
 2. checks ur `default.xbe` is a version the recomp supports
-3. **set up** makes the custom one from ur own xbe + a patch, n saves it in the same folder, like `online.xbe`
-4. **play** starts it. both versions use the same game folder so nothing gets copied twice
+3. **set up** makes the custom one from ur own xbe + a patch, in the same folder. it becomes the `default.xbe`, ur own one gets renamed to `default-original.xbe`
+4. now just start the game from ur dashboard like always n its the custom version
+5. **switch to the original** swaps em back, **switch to** the custom one swaps em again. its only renames so it takes a second. u can also **play** either one straight from proteus without switching
 
-ur own `default.xbe` never gets touched. **remove** deletes the custom one n ur back to stock. if the drive fills up or the power goes out halfway, whatever was there before is still there
+ur own xbe only ever gets a different name, nothing inside it changes. **remove** deletes the custom one n gives urs its name back, so ur back to stock. if the drive fills up or the power goes out halfway u still got ur original, if the power went right in the middle of a switch just open proteus again n it puts the name back
+
+no proteus around? rename `default.xbe` to `online.xbe` n `default-original.xbe` to `default.xbe`, thats all it does. theres a `default-original.txt` in the folder that says the same
 
 rips with a changed region, media flag or signature still work. if the xbe was modded some other way it says not supported n shows a code u can send whoever makes the recomp
+
+## ur account
+
+press the **white** button n then A, it shows 6 letters. type em in at [xboxhomebrew.store/account](https://xboxhomebrew.store/account/) n maps u send in from a game are under ur name. once, for every game that has it. u dont need one to play. wat it does: [LINKING.md](https://github.com/JizzyRivers/xboxgames-online/blob/link/LINKING.md)
+
+## the look n the tune
+
+proteus was the old man of the sea in the odyssey. he knew everything but u had to grab him n hold on while he turned into a lion, a serpent, a leopard, a boar, water n a tree. so thats what he does while it unpacks. let go (hold B) n he gets away
+
+- **Y** turns the music off n on, it remembers
+- the tune is made live by the xbox, no sound file. its built on the song of seikilos, like 1900 years old, the oldest whole song anybody found
+- everything u see gets drawn in code too, `src/proteus.c` is him, `src/screens.c` is the menus. u can see every screen on a pc w `test/preview.c`
 
 ## try it
 
@@ -52,4 +67,4 @@ put that n a small `recomp.ini` in `recomps/yourgame/`, done. [docs/FORMAT.md](d
 
 the `.cci` format is from team resurgents [libCCI](https://github.com/Team-Resurgent/libCCI) docs, big thanks for writing that down
 
-BSD-2-Clause or CC0, take ur pick
+BSD-2-Clause or CC0, take ur pick. the letters are from [Archivo](https://github.com/Omnibus-Type/Archivo) n [Rakkas](https://github.com/zeynepakay/Rakkas), those are SIL OFL, see `fonts/`

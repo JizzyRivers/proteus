@@ -2,38 +2,34 @@
 
 MAIN.C: the launcher on the Xbox (nxdk): finds the games that have a recomp,
 builds the custom version next to the player's own, starts either one.
+screens.c has what it looks like.
 
 Built with TEST_GAME (build.sh test) it first puts the made-up games from
 test/testgame on E:, so all of it can be tried without a real game. */
 
-#include "font8x8_basic.h"
+#include "draw.h"
+#include "linking.h"
 #include "recomp.h"
+#include "screens.h"
+#include "sound.h"
+#include "tune.h"
 
 #include <SDL.h>
 #include <hal/video.h>
 #include <hal/xbox.h>
 #include <nxdk/mount.h>
-#include <pbkit/pbkit.h>
 #include <stdio.h>
 #include <string.h>
 #include <windows.h>
 
-#define VERSION "0.3"
-
-enum
-{
-	LEFT = 48, RIGHT = 592,
-	BACKGROUND = 0x050B18, PANEL = 0x0C1E40, LINE = 0x2A62C8, SELECTED = 0x2052B0,
-	TITLE = 0x3D8CFF, TEXT = 0xE6EDFC, DIM = 0x8FA6C7, WARN = 0xF08A4A, GOOD = 0x5FD068,
-	SMALL = 1, BIG = 2,
-	ROWS = 7
-};
-
-enum { GAMES, GAME };
-enum { UNPACK, SET_UP, PLAY_CUSTOM, PLAY_RETAIL, REMOVE, ACTIONS };
+#define VERSION "0.4"
 
 /* what it found the last time (cannot be written on a disc: then it looks every time) */
 #define FOUND_FILE "D:\\found.txt"
+/* it is there when the music is off */
+#define MUTE_FILE "D:\\mute.txt"
+
+enum { HOLD_TO_STOP = 1000 };
 
 /* C is the dashboard's and X, Y, Z are caches: no games there. F and up only
 exist on bigger drives */
@@ -46,63 +42,59 @@ enum { DRIVES = sizeof(drives) / sizeof(drives[0]) };
 
 static recomp list[RECOMPS];
 static recomp_install installs[INSTALLS];
-static int recomps, bad, found, stopped, can_stop, screen = GAMES, chosen, row, running = 1;
-static int actions[ACTIONS], action_count, notice_color;
-static char notice[80];
+static view now = { .list = list, .installs = installs, .version = VERSION, .grip = 1, .what = "" };
+static int stopped, held, running = 1;
+static DWORD held_since;
 static SDL_GameController *pad;
 
-/* ---------- drawing: filled rectangles, text included */
+/* ---------- picture, and the music's button */
 
-static void begin_frame(void)
+static uint8_t *buffers[2];
+
+/* Not the buffer that comes with the mode: xemu takes it for a picture that the
+console drew there while it started */
+static void screen_start(void)
 {
-	pb_wait_for_vbl();
-	pb_target_back_buffer();
-	pb_reset();
-	pb_fill(0, 0, 640, 480, BACKGROUND);
-}
+	int i;
 
-static void end_frame(void)
-{
-	while (pb_busy())
-		;
-	while (pb_finished())
-		;
-}
-
-static int text(int x, int y, int color, int size, const char *string)
-{
-	int wide = size == BIG ? 2 : 1, tall = size == BIG ? 3 : 2, line, bit, from;
-
-	for (; *string && x + 8 * wide <= 632; string++, x += 9 * wide)
+	XVideoSetMode(WIDTH, HEIGHT, 32, REFRESH_DEFAULT);
+	for (i = 0; i < 2; i++)
 	{
-		const char *glyph = font8x8_basic[*string & 127];
-
-		for (line = 0; line < 8; line++)
-		{
-			for (bit = 0; bit < 8; bit++)
-			{
-				if (!(glyph[line] >> bit & 1))
-					continue;
-				for (from = bit; bit < 8 && (glyph[line] >> bit & 1); bit++)
-					;
-				pb_fill(x + from * wide, y + line * tall, (bit - from) * wide, tall, color);
-			}
-		}
+		buffers[i] = MmAllocateContiguousMemoryEx(sizeof(canvas), 0, 0x01FFFFFF, 0x1000, PAGE_READWRITE | PAGE_WRITECOMBINE);
+		if (!buffers[i])
+			buffers[i] = i ? buffers[0] : XVideoGetFB();
 	}
-	return x;
 }
 
-static void heading(void)
+/* the tv goes over to it when it is done with the frame it is showing */
+static void show(void)
 {
-	text(LEFT, 36, TITLE, BIG, "PROTEUS");
-	text(RIGHT - (int)strlen(VERSION) * 9, 44, DIM, SMALL, VERSION);
-	pb_fill(LEFT, 66, RIGHT - LEFT, 2, LINE);
+	static int back = 1;
+
+	memcpy(buffers[back], canvas, sizeof(canvas));
+	XVideoFlushFB();
+	/* (it wants the physical address) */
+	XVideoSetFB((uint8_t *)((uint32_t)buffers[back] & 0x7FFFFFFF));
+	back ^= 1;
 }
 
-static void prompts(const char *string) { text(LEFT, 424, DIM, SMALL, string); }
+static void mute(void)
+{
+	file mark;
+
+	now.muted = !now.muted;
+	sound_mute(now.muted);
+	if (!now.muted)
+		file_delete(MUTE_FILE);
+	else if ((mark = file_create(MUTE_FILE)))
+		file_close(mark);
+}
+
+/* ---------- buttons */
 
 /* the next button pressed, -1 if none. The only place that takes events: the
-controller plugged in while it is busy has to be noticed too */
+controller plugged in while it is busy has to be noticed too. Y is for the
+music wherever it is */
 static int next_button(void)
 {
 	SDL_Event event;
@@ -115,201 +107,198 @@ static int next_button(void)
 		{
 			SDL_GameControllerClose(pad);
 			pad = NULL;
+			held = 0;
 		}
+		else if (event.type == SDL_CONTROLLERBUTTONUP && event.cbutton.button == SDL_CONTROLLER_BUTTON_B)
+			held = 0;
 		else if (event.type == SDL_CONTROLLERBUTTONDOWN)
+		{
+			if (event.cbutton.button == SDL_CONTROLLER_BUTTON_Y)
+			{
+				mute();
+				continue;
+			}
+			if (event.cbutton.button == SDL_CONTROLLER_BUTTON_B)
+			{
+				held = 1;
+				held_since = GetTickCount();
+			}
 			return event.cbutton.button;
+		}
 	}
 	return -1;
 }
 
+/* looking stops at once, unpacking only when B is held: his grip goes with it */
 static int wants_to_stop(void)
 {
 	int button;
 
-	while (can_stop && (button = next_button()) >= 0)
-		if (button == SDL_CONTROLLER_BUTTON_B)
+	while ((button = next_button()) >= 0)
+		if (button == SDL_CONTROLLER_BUTTON_B && now.can_stop && now.screen == LOOKING)
 			stopped = 1;
+	now.grip = 1;
+	if (held && now.can_stop && now.screen == WORKING)
+	{
+		DWORD time = GetTickCount() - held_since;
+
+		if (time >= HOLD_TO_STOP)
+			stopped = 1;
+		now.grip = time >= HOLD_TO_STOP ? 0 : 1 - (float)time / HOLD_TO_STOP;
+	}
 	return stopped;
 }
 
-/* percent below 0: no bar, just what it is looking at */
+/* ---------- the painter: a thread of its own, that gets the time in which the
+rest waits for the drive or for a button. So the picture never holds up the work */
+
+static view shared;
+static char shared_what[64];
+static SDL_mutex *lock;
+static SDL_Thread *painter;
+static volatile int quit, given, painted;
+static volatile DWORD painted_at;
+
+static int paint(void *unused)
+{
+	static view mine;
+	static char what[sizeof(shared_what)];
+	DWORD start;
+	int number;
+
+	(void)unused;
+	SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+	while (!quit)
+	{
+		SDL_LockMutex(lock);
+		mine = shared;
+		memcpy(what, shared_what, sizeof(what));
+		number = given;
+		SDL_UnlockMutex(lock);
+		mine.what = what;
+		start = GetTickCount();
+		screen_draw(&mine, start);
+		show();
+		painted_at = GetTickCount();
+		painted = number;
+		/* (at most a quarter of the time while there is work: xemu, for one, does
+		not go on with the drive while he is busy) */
+		if (mine.screen == LOOKING || mine.screen == WORKING)
+			Sleep((painted_at - start) * 3);
+		XVideoWaitForVBlank();
+	}
+	return 0;
+}
+
+/* tells the painter how things are now */
+static void give(void)
+{
+	SDL_LockMutex(lock);
+	shared = now;
+	snprintf(shared_what, sizeof(shared_what), "%s", now.what);
+	given++;
+	SDL_UnlockMutex(lock);
+}
+
+/* and waits until he shows that: then he is not looking at the games any more */
+static void give_and_wait(void)
+{
+	int i;
+
+	give();
+	for (i = 0; i < 1000 && painted - given < 0; i++)
+		Sleep(1);
+}
+
+/* a black screen and no sound, for whoever is next */
+static void leave(void)
+{
+	/* (the network card would go on writing to memory) */
+	linking_shut_down();
+	quit = 1;
+	SDL_WaitThread(painter, NULL);
+	sound_stop();
+	memset(canvas, 0, sizeof(canvas));
+	show();
+	show();
+}
+
+/* ---------- while it is busy */
+
 static int draw_progress(int percent, const char *what)
 {
-	static DWORD drawn;
-	DWORD now = GetTickCount();
-	char line[64];
+	int i;
 
-	/* (asked every time: a quick press is gone by the next drawing) */
-	if (now - drawn < 100)
-		return wants_to_stop();
-	drawn = now;
-	begin_frame();
-	heading();
-	if (percent < 0)
-	{
-		text(LEFT, 200, TEXT, BIG, "LOOKING FOR YOUR GAMES");
-		snprintf(line, sizeof(line), "%.58s", what);
-		text(LEFT, 240, DIM, SMALL, line);
-	}
-	else
-	{
-		text(LEFT, 200, TEXT, BIG, what);
-		pb_fill(LEFT, 240, RIGHT - LEFT, 14, PANEL);
-		if (percent)
-			pb_fill(LEFT, 240, (RIGHT - LEFT) * percent / 100, 14, SELECTED);
-	}
-	if (can_stop)
-		prompts("hold B  stop");
-	end_frame();
-	return wants_to_stop();
+	now.percent = percent;
+	now.what = what;
+	tune_shape(now.unpacking ? screen_shape(percent) : -1);
+	wants_to_stop();
+	give();
+	/* (no time left for him at all: 4 pictures a second is the least) */
+	if (GetTickCount() - painted_at > 250)
+		for (i = 0; i < 60 && GetTickCount() - painted_at > 250; i++)
+			Sleep(1);
+	return stopped;
 }
 
-static int draw_unpacking(int percent, const char *what)
+static void busy(int unpacking)
 {
-	static DWORD drawn;
-	DWORD now = GetTickCount();
-	char line[64];
-
-	if (now - drawn < 200)
-		return wants_to_stop();
-	drawn = now;
-	begin_frame();
-	heading();
-	snprintf(line, sizeof(line), "UNPACKING  %d%%", percent);
-	text(LEFT, 200, TEXT, BIG, line);
-	pb_fill(LEFT, 240, RIGHT - LEFT, 14, PANEL);
-	if (percent)
-		pb_fill(LEFT, 240, (RIGHT - LEFT) * percent / 100, 14, SELECTED);
-	snprintf(line, sizeof(line), "%.58s", what);
-	text(LEFT, 266, DIM, SMALL, line);
-	text(LEFT, 300, DIM, SMALL, "this takes some minutes, but only once");
-	prompts("hold B  stop");
-	end_frame();
-	return wants_to_stop();
+	now.screen = WORKING;
+	now.unpacking = now.can_stop = unpacking;
+	now.percent = 0;
+	now.outcome = NOTHING;
+	now.what = "";
+	stopped = held = 0;
+	give_and_wait();
 }
 
-static const char *state_words(const recomp_install *install, int *color)
+static void went(int how, const char *title, const char *words)
 {
-	*color = GOOD;
-	switch (install->state)
-	{
-	case INSTALL_READY: return "ready";
-	case INSTALL_OLD: *color = WARN; return "needs an update";
-	case INSTALL_RETAIL: *color = DIM; return "not set up yet";
-	case INSTALL_PACKED: *color = DIM; return "packed, it has to be unpacked once";
-	default: *color = WARN; return "this version of the game is not supported";
-	}
+	now.screen = GAME;
+	now.unpacking = now.can_stop = 0;
+	now.outcome = how;
+	now.grip = 1;
+	now.what = "";
+	snprintf(now.title, sizeof(now.title), "%s", title);
+	snprintf(now.notice, sizeof(now.notice), "%s", words);
+	tune_shape(-1);
 }
 
-static void draw_games(void)
+/* asking takes a moment: only when it can be another number */
+static void count_room(int again)
 {
-	char line[80];
-	int i, y, color, first = row >= ROWS ? row - ROWS + 1 : 0;
+	static char last;
+	const char *folder = installs[now.screen == GAME ? now.chosen : now.row].folder;
+	uint64_t room;
 
-	begin_frame();
-	heading();
-	if (!recomps)
-	{
-		text(LEFT, 110, WARN, BIG, "NO RECOMPS HERE");
-		text(LEFT, 150, TEXT, SMALL, "the recomps folder next to the launcher is empty.");
-		text(LEFT, 172, TEXT, SMALL, "install the launcher again");
-	}
-	else if (!found)
-	{
-		text(LEFT, 100, WARN, BIG, "NO GAMES FOUND");
-		text(LEFT, 136, TEXT, SMALL, "you need your own copy on the hard drive: a folder like");
-		text(LEFT, 158, TEXT, SMALL, "E:\\Games\\Your Game, or a .cci or .iso. it knows these:");
-		for (i = 0; i < recomps && i < 9; i++)
-			text(LEFT + 18, 190 + i * 22, DIM, SMALL, list[i].name);
-	}
-	else for (i = first; i < found && i < first + ROWS; i++)
-	{
-		y = 84 + (i - first) * 46;
-		if (i == row)
-			pb_fill(LEFT - 8, y - 4, RIGHT - LEFT + 16, 44, SELECTED);
-		snprintf(line, sizeof(line), "%.30s", list[installs[i].recomp].name);
-		text(LEFT, y, TEXT, SMALL, line);
-		snprintf(line, sizeof(line), "%.24s", list[installs[i].recomp].play);
-		text(LEFT + 300, y, i == row ? TEXT : DIM, SMALL, line);
-		snprintf(line, sizeof(line), "%.58s", installs[i].folder);
-		text(LEFT, y + 19, i == row ? TEXT : DIM, SMALL, line);
-		state_words(&installs[i], &color);
-		pb_fill(RIGHT - 10, y + 4, 10, 10, color);
-	}
-	if (bad)
-	{
-		snprintf(line, sizeof(line), "%d recomp%s could not be read", bad, bad == 1 ? "" : "s");
-		text(LEFT, 402, WARN, SMALL, line);
-	}
-	prompts(found ? "A  open     X  look again     BACK  dashboard" : "X  look inside every image (slow)     BACK  dashboard");
-	end_frame();
+	if (!now.found || (!again && folder[0] == last))
+		return;
+	last = folder[0];
+	room = drive_room(folder) / (1024 * 1024) * 10 / 1024;
+	snprintf(now.room, sizeof(now.room), "%c: %d.%d GB free", last, (int)(room / 10), (int)(room % 10));
 }
 
 static void list_actions(void)
 {
-	int state = installs[chosen].state;
-
+	int state = installs[now.chosen].state;
 	char path[PATH_SIZE];
 
-	action_count = 0;
+	now.action_count = 0;
 	if (state == INSTALL_PACKED)
-		actions[action_count++] = UNPACK;
+		now.actions[now.action_count++] = UNPACK;
 	if (state == INSTALL_READY)
-		actions[action_count++] = PLAY_CUSTOM;
+		now.actions[now.action_count++] = PLAY_CUSTOM;
 	if (state == INSTALL_RETAIL || state == INSTALL_OLD)
-		actions[action_count++] = SET_UP;
+		now.actions[now.action_count++] = SET_UP;
 	/* (beside an image that is the small xbe that starts it, if there is one) */
-	recomp_xbe_path(list, &installs[chosen], 0, path);
+	recomp_xbe_path(list, &installs[now.chosen], 0, path);
 	if (file_exists(path))
-		actions[action_count++] = PLAY_RETAIL;
+		now.actions[now.action_count++] = PLAY_RETAIL;
+	if (state == INSTALL_READY)
+		now.actions[now.action_count++] = SWITCH;
 	if (state == INSTALL_READY || state == INSTALL_OLD)
-		actions[action_count++] = REMOVE;
-	row = 0;
-}
-
-static void draw_game(void)
-{
-	const recomp_install *install = &installs[chosen];
-	const recomp *mine = &list[install->recomp];
-	const char *words;
-	char line[80];
-	int i, color;
-
-	begin_frame();
-	heading();
-	snprintf(line, sizeof(line), "%.30s", mine->name);
-	text(LEFT, 88, TEXT, BIG, line);
-	snprintf(line, sizeof(line), "%.58s", install->folder);
-	text(LEFT, 120, DIM, SMALL, line);
-	words = state_words(install, &color);
-	snprintf(line, sizeof(line), "%.40s %s: %s", mine->play, mine->version, words);
-	text(LEFT, 142, color, SMALL, install->state == INSTALL_UNKNOWN ? words : line);
-	if (install->state == INSTALL_UNKNOWN)
-	{
-		int length = snprintf(line, sizeof(line), "its code, to ask for it: ");
-
-		for (i = 0; i < 8; i++)
-			length += snprintf(line + length, sizeof(line) - length, "%02x", install->hash[i]);
-		text(LEFT, 164, DIM, SMALL, line);
-	}
-	for (i = 0; i < action_count; i++)
-	{
-		static const char *const names[ACTIONS] = { "UNPACK FOR ", "SET UP ", "PLAY ", "PLAY THE ORIGINAL", "REMOVE " };
-		int action = actions[i];
-
-		if (i == row)
-			pb_fill(LEFT - 8, 196 + i * 40, RIGHT - LEFT + 16, 34, SELECTED);
-		snprintf(line, sizeof(line), "%s%.18s",
-			action == SET_UP && install->state == INSTALL_OLD ? "UPDATE " : names[action],
-			action == PLAY_RETAIL ? "" : mine->play);
-		text(LEFT, 201 + i * 40, TEXT, BIG, line);
-	}
-	if (notice[0])
-		text(LEFT, 336, notice_color, SMALL, notice);
-	text(LEFT, 380, DIM, SMALL, install->image[0] ? "your image stays as it is"
-		: "your own default.xbe is never changed");
-	prompts("A  choose     B  back     BACK  dashboard");
-	end_frame();
+		now.actions[now.action_count++] = REMOVE;
+	now.row = 0;
 }
 
 /* ---------- doing */
@@ -321,34 +310,40 @@ static void look(int how)
 	char root[4] = "E:";
 	int i;
 
-	draw_progress(-1, "");
+	now.screen = LOOKING;
+	now.outcome = NOTHING;
+	now.unpacking = now.can_stop = now.found = 0;
+	now.what = "";
 	stopped = 0;
-	recomps = recomps_load(list, RECOMPS, "D:\\recomps", &bad);
-	found = how ? -1 : recomps_recall(list, recomps, installs, INSTALLS, FOUND_FILE, draw_progress);
-	if (found <= 0)
+	give_and_wait();
+	now.recomps = recomps_load(list, RECOMPS, "D:\\recomps", &now.bad);
+	i = how ? 0 : recomps_recall(list, now.recomps, installs, INSTALLS, FOUND_FILE, draw_progress);
+	now.found = i > 0 ? i : 0;
+	if (!now.found)
 	{
-		found = 0;
-		can_stop = 1;
-		for (i = 0; i < DRIVES && recomps && !stopped; i++)
+		now.can_stop = 1;
+		for (i = 0; i < DRIVES && now.recomps && !stopped; i++)
 		{
 			root[0] = drives[i].letter;
-			found = recomps_find(list, recomps, root, how == 2, installs, found, INSTALLS, draw_progress);
+			now.found = recomps_find(list, now.recomps, root, how == 2, installs, now.found, INSTALLS, draw_progress);
 		}
-		can_stop = 0;
+		now.can_stop = 0;
 	}
-	found = recomps_tidy(installs, found);
+	now.found = recomps_tidy(installs, now.found);
 	if (!stopped)
-		recomps_remember(list, recomps, installs, found, FOUND_FILE);
+		recomps_remember(list, now.recomps, installs, now.found, FOUND_FILE);
 	stopped = 0;
-	screen = GAMES;
-	row = 0;
+	now.what = "";
+	now.screen = GAMES;
+	now.row = 0;
+	count_room(1);
 }
 
 static void open_game(int which)
 {
-	chosen = which;
-	screen = GAME;
-	notice[0] = 0;
+	now.chosen = which;
+	now.screen = GAME;
+	now.outcome = NOTHING;
 	list_actions();
 }
 
@@ -359,41 +354,45 @@ static void start(int custom)
 	char path[PATH_SIZE], device[PATH_SIZE + 40];
 	int i;
 
-	recomp_xbe_path(list, &installs[chosen], custom, path);
+	recomp_xbe_path(list, &installs[now.chosen], custom, path);
 	for (i = 0; i < DRIVES - 1 && drives[i].letter != path[0]; i++)
 		;
 	snprintf(device, sizeof(device), "\\Device\\Harddisk0\\Partition%d%s", drives[i].partition, path + 2);
-	begin_frame();
-	end_frame();
-	pb_kill();
+	leave();
 	XLaunchXBE(device);
 	XReboot();
 }
 
-static void set_up(void)
+/* a new one is the game's default.xbe from now on: any dashboard starts it. An
+update leaves that as the player had it */
+static void set_up(const char *title, const char *words)
 {
-	recomp_install *install = &installs[chosen];
-	int error = recomp_build(list, install, draw_progress);
+	recomp_install *install = &installs[now.chosen];
+	int is_new = install->state == INSTALL_RETAIL, error = recomp_build(list, install, draw_progress);
+
+	if (!error && is_new)
+		error = recomp_use(list, install, 1, draw_progress);
 
 	recomp_check(list, install, draw_progress);
-	snprintf(notice, sizeof(notice), "%s", error ? recomp_error(error) : "done. have fun");
-	notice_color = error ? WARN : GOOD;
+	if (error)
+		went(WENT_WRONG, "he got away", recomp_error(error));
+	else
+		went(WENT_WELL, title, words);
 }
 
 /* to the drive it is on, or else the first that has room */
 static void unpack(void)
 {
-	recomp_install *install = &installs[chosen];
+	recomp_install *install = &installs[now.chosen];
 	uint64_t room;
-	char where[PATH_SIZE], *end;
+	char where[PATH_SIZE], line[64], *end;
 	int i, error;
 
-	draw_progress(-1, "");
-	notice_color = WARN;
+	busy(1);
 	room = recomp_room(install);
 	if (!room)
 	{
-		snprintf(notice, sizeof(notice), "%s", recomp_error(RECOMP_BAD_IMAGE));
+		went(WENT_WRONG, "he got away", recomp_error(RECOMP_BAD_IMAGE));
 		return;
 	}
 	/* (a little more, for the custom version and saves) */
@@ -411,69 +410,110 @@ static void unpack(void)
 		}
 		if (i == DRIVES)
 		{
-			snprintf(notice, sizeof(notice), "it needs %d MB free on one drive", (int)(room >> 20));
+			snprintf(line, sizeof(line), "it needs %d MB free on one drive", (int)(room >> 20));
+			went(WENT_WRONG, "no room", line);
 			return;
 		}
 	}
-	stopped = 0;
-	can_stop = 1;
-	error = recomp_unpack(list, install, where, draw_unpacking);
-	can_stop = stopped = 0;
+	error = recomp_unpack(list, install, where, draw_progress);
 	if (error)
 	{
-		snprintf(notice, sizeof(notice), "%s", recomp_error(error));
+		went(WENT_WRONG, error == RECOMP_STOPPED ? "you let go" : "he got away", recomp_error(error));
 		return;
 	}
-	recomps_remember(list, recomps, installs, found, FOUND_FILE);
-	set_up();
+	recomps_remember(list, now.recomps, installs, now.found, FOUND_FILE);
+	busy(0);
+	set_up("unpacked, ready", "starts from the dashboard too now");
+}
+
+static void switch_xbe(void)
+{
+	recomp_install *install = &installs[now.chosen];
+	char line[80];
+	int custom = !install->on, error;
+
+	busy(0);
+	error = recomp_use(list, install, custom, draw_progress);
+	recomp_check(list, install, draw_progress);
+	snprintf(line, sizeof(line), "%s starts from the dashboard now",
+		custom ? list[install->recomp].play : "the original");
+	went(error ? WENT_WRONG : WENT_WELL, error ? "he got away" : "switched", error ? recomp_error(error) : line);
 }
 
 static void choose(int action)
 {
-	recomp_install *install = &installs[chosen];
-	int error;
+	recomp_install *install = &installs[now.chosen];
+	int gone;
 
-	notice[0] = 0;
 	switch (action)
 	{
 	case PLAY_CUSTOM: start(1); break;
 	case PLAY_RETAIL: start(0); break;
 	case UNPACK: unpack(); break;
-	case SET_UP: set_up(); break;
+	case SET_UP:
+		busy(0);
+		set_up("all set up", "starts from the dashboard too now");
+		break;
+	case SWITCH: switch_xbe(); break;
 	case REMOVE:
-		error = !recomp_remove(list, install);
+		busy(0);
+		gone = recomp_remove(list, install);
 		recomp_check(list, install, draw_progress);
-		snprintf(notice, sizeof(notice), "%s", error ? "could not remove it" : "removed. your game is as it was");
-		notice_color = error ? WARN : GOOD;
+		went(gone ? WENT_WELL : WENT_WRONG, gone ? "removed" : "he got away",
+			gone ? "your game is as it was" : "could not remove it");
 		break;
 	}
 	list_actions();
+	count_room(1);
+}
+
+static void press_account(int button)
+{
+	int busy;
+
+	linking_get(&now.link);
+	busy = now.link.step == LINKING_BUSY || now.link.step == LINKING_CODE;
+	if (button == SDL_CONTROLLER_BUTTON_A && !busy)
+		linking_start();
+	else if (button == SDL_CONTROLLER_BUTTON_B && busy)
+		linking_stop();
+	else if (button == SDL_CONTROLLER_BUTTON_B)
+		now.screen = GAMES;
 }
 
 static void press(int button)
 {
-	int rows = screen == GAMES ? found : action_count;
+	int rows = now.screen == GAMES ? now.found : now.action_count;
 
+	if (now.screen == ACCOUNT && button != SDL_CONTROLLER_BUTTON_BACK)
+	{
+		press_account(button);
+		return;
+	}
 	switch (button)
 	{
-	case SDL_CONTROLLER_BUTTON_DPAD_UP: if (rows) row = (row + rows - 1) % rows; break;
-	case SDL_CONTROLLER_BUTTON_DPAD_DOWN: if (rows) row = (row + 1) % rows; break;
+	case SDL_CONTROLLER_BUTTON_DPAD_UP: if (rows) now.row = (now.row + rows - 1) % rows; break;
+	case SDL_CONTROLLER_BUTTON_DPAD_DOWN: if (rows) now.row = (now.row + 1) % rows; break;
 	case SDL_CONTROLLER_BUTTON_BACK: running = 0; break;
-	case SDL_CONTROLLER_BUTTON_X: if (screen == GAMES) look(found ? 1 : 2); break;
+	case SDL_CONTROLLER_BUTTON_X: if (now.screen == GAMES) look(now.found ? 1 : 2); break;
+	/* (SDL's name for the white one) */
+	case SDL_CONTROLLER_BUTTON_LEFTSHOULDER: if (now.screen == GAMES) now.screen = ACCOUNT; break;
 	case SDL_CONTROLLER_BUTTON_B:
-		if (screen == GAME)
+		if (now.screen == GAME)
 		{
-			screen = GAMES;
-			row = chosen;
+			now.screen = GAMES;
+			now.outcome = NOTHING;
+			now.row = now.chosen;
 		}
 		break;
 	case SDL_CONTROLLER_BUTTON_A:
-		if (screen == GAME)
-			choose(actions[row]);
-		else if (found)
-			open_game(row);
+		if (now.screen == GAME && rows)
+			choose(now.actions[now.row]);
+		else if (now.screen == GAMES && rows)
+			open_game(now.row);
 		break;
 	}
+	count_room(0);
 }
 
 #ifdef TEST_GAME
@@ -506,42 +546,38 @@ static void put_test_games(void)
 int main(void)
 {
 	char device[40];
-	int i;
+	int i, button;
 
-	XVideoSetMode(640, 480, 32, REFRESH_DEFAULT);
+	screen_start();
 	SDL_Init(SDL_INIT_GAMECONTROLLER);
-	pb_size(2 * 1024 * 1024);
-	if (pb_init())
-	{
-		Sleep(3000);
-		XReboot();
-	}
-	pb_show_front_screen();
 	for (i = 0; i < DRIVES; i++)
 	{
 		snprintf(device, sizeof(device), "\\Device\\Harddisk0\\Partition%d\\", drives[i].partition);
 		if (!nxIsDriveMounted(drives[i].letter))
 			nxMountDrive(drives[i].letter, device);
 	}
+	now.muted = file_exists(MUTE_FILE);
+	sound_start(now.muted);
+	lock = SDL_CreateMutex();
+	now.screen = LOOKING;
+	give();
+	painter = SDL_CreateThread(paint, "painter", NULL);
+	if (!painter)
+		XReboot();
 #ifdef TEST_GAME
 	put_test_games();
 #endif
+	linking_look();
 	look(0);
-	if (found == 1)
-		open_game(0);
-
 	while (running)
 	{
-		int button;
-
 		while (running && (button = next_button()) >= 0)
 			press(button);
-		if (screen == GAMES)
-			draw_games();
-		else
-			draw_game();
+		linking_get(&now.link);
+		give();
+		Sleep(10);
 	}
-	pb_kill();
+	leave();
 	XReboot();
 	return 0;
 }

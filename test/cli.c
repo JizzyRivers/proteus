@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: BSD-2-Clause OR CC0-1.0
 
 CLI.C: the launcher without its screen, for the tests:
-   cli <recomps folder> <drive> [build | remove | unpack <folder>]
+   cli <recomps folder> <drive> [build | on | off | remove | unpack <folder>]
 One line for each game it finds, and what came of it. */
 
 #include "../src/recomp.h"
@@ -38,6 +38,12 @@ int main(int count, char **words)
 		{
 			error = recomp_build(list, &installs[i], 0);
 			printf("build %d %s\n", error, states[recomp_check(list, &installs[i], 0)]);
+		}
+		else if (count > 3 && (!strcmp(words[3], "on") || !strcmp(words[3], "off")))
+		{
+			error = recomp_use(list, &installs[i], words[3][1] == 'n', 0);
+			recomp_check(list, &installs[i], 0);
+			printf("%s %d %s%s\n", words[3], error, states[installs[i].state], installs[i].on ? " on" : "");
 		}
 		else if (count > 4 && !strcmp(words[3], "unpack"))
 		{

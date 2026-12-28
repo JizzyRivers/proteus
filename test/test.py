@@ -98,6 +98,146 @@ class Launcher(unittest.TestCase):
         self.assertEqual(self.run_cli('remove')[1:], [f'ready|A Game|0|{self.folder}', 'remove 1 retail'])
         self.assertEqual(self.files(), ['default.xbe'])
 
+    def content(self, name):
+        return (self.folder / name).read_bytes()
+
+    def test_switch_and_back(self):
+        self.run_cli('build')
+        self.assertEqual(self.run_cli('on')[2], 'on 0 ready on')
+        self.assertEqual(self.files(), ['default-original.txt', 'default-original.xbe', 'default.xbe'])
+        self.assertEqual((self.content('default.xbe'), self.content('default-original.xbe')), (self.custom, self.game))
+        self.assertEqual(self.run_cli('on')[1:], [f'ready|A Game|0|{self.folder}', 'on 0 ready on'])
+        self.assertEqual(self.run_cli('off')[2], 'off 0 ready')
+        self.assertEqual(self.files(), ['default.xbe', 'online.xbe'])
+        self.assertEqual((self.content('default.xbe'), self.content('online.xbe')), (self.game, self.custom))
+        self.assertEqual(self.run_cli('off')[2], 'off 0 ready')
+
+    def test_remove_while_switched(self):
+        self.run_cli('build')
+        self.run_cli('on')
+        self.assertEqual(self.run_cli('remove')[2], 'remove 1 retail')
+        self.assertEqual(self.files(), ['default.xbe'])
+        self.assertEqual(self.content('default.xbe'), self.game)
+
+    def test_update_while_switched(self):
+        self.run_cli('build')
+        self.run_cli('on')
+        newer = custom_of(self.game, 5000)
+        self.put_recomp([make_patch.make(self.game, newer)])
+        self.assertEqual(self.run_cli('build', RECOMP_FULL='200000')[1:],
+                         [f'old|A Game|0|{self.folder}', 'build 2 old'])
+        self.assertEqual((self.content('default.xbe'), self.content('default-original.xbe')), (self.custom, self.game))
+        self.assertEqual(self.run_cli('build')[1:], [f'old|A Game|0|{self.folder}', 'build 0 ready'])
+        self.assertEqual((self.content('default.xbe'), self.content('default-original.xbe')), (newer, self.game))
+        self.assertEqual(self.files(), ['default-original.txt', 'default-original.xbe', 'default.xbe'])
+
+    def test_a_power_cut_while_updating_a_switched_one(self):
+        for cut in (1, 2):
+            with self.subTest(cut=cut):
+                self.run_cli('build')
+                self.run_cli('on')
+                newer = custom_of(self.game, 5000 + cut)
+                self.put_recomp([make_patch.make(self.game, newer)])
+                self.run_cli('build', RECOMP_CUT=str(cut))
+                self.assertIn(self.run_cli('build')[2], ('build 0 ready', 'build 0 ready on'))
+                self.assertIn(self.game, (self.content('default.xbe'), (self.content('default-original.xbe')
+                              if (self.folder / 'default-original.xbe').exists() else b'')))
+                self.assertEqual(self.run_cli('on')[2], 'on 0 ready on')
+                self.assertEqual((self.content('default.xbe'), self.content('default-original.xbe')),
+                                 (newer, self.game))
+
+    def test_a_power_cut_while_switching(self):
+        self.run_cli('build')
+        for how in ('on', 'off'):
+            for cut in (1, 2):
+                with self.subTest(how=how, cut=cut):
+                    self.run_cli('off' if how == 'on' else 'on')
+                    self.run_cli(how, RECOMP_CUT=str(cut))
+                    lines = self.run_cli()
+                    self.assertEqual(lines[1:], [f'ready|A Game|0|{self.folder}'])
+                    kept = 'default.xbe' if (self.folder / 'online.xbe').exists() else 'default-original.xbe'
+                    self.assertEqual(self.content(kept), self.game)
+                    self.assertEqual(self.run_cli('on')[2], 'on 0 ready on')
+                    self.assertEqual(self.content('default-original.xbe'), self.game)
+
+    def test_the_game_copied_over_a_switched_one(self):
+        self.run_cli('build')
+        self.run_cli('on')
+        self.put_game(self.folder, self.game)
+        self.assertEqual(self.run_cli('build')[1:], [f'retail|A Game|0|{self.folder}', 'build 0 ready'])
+        self.assertEqual(self.run_cli('on')[2], 'on 0 ready on')
+        self.assertEqual((self.content('default.xbe'), self.content('default-original.xbe')), (self.custom, self.game))
+
+    def test_never_over_somebody_elses_files(self):
+        self.run_cli('build')
+        (self.folder / 'default-original.xbe').write_bytes(b'mine')
+        for note in (None, b'', b'online.xbe', b'../x.xbe ' + b'0' * 64, b'online.xbe ' + b'0' * 64, b'x' * 3000):
+            with self.subTest(note=note):
+                if note is not None:
+                    (self.folder / 'default-original.txt').write_bytes(note)
+                self.assertEqual(self.run_cli('on')[2], 'on 7 ready')
+                self.assertEqual((self.content('default.xbe'), self.content('default-original.xbe')), (self.game, b'mine'))
+                self.assertEqual(self.run_cli('off')[2], 'off 0 ready')
+                self.assertEqual(self.content('default.xbe'), self.game)
+
+    def test_a_full_drive_while_switching(self):
+        self.run_cli('build')
+        for full in ('0', '10', '200'):
+            self.assertEqual(self.run_cli('on', RECOMP_FULL=full)[2], 'on 2 ready')
+            self.assertEqual(self.files(), ['default.xbe', 'online.xbe'])
+            self.assertEqual((self.content('default.xbe'), self.content('online.xbe')), (self.game, self.custom))
+        self.assertEqual(self.run_cli('on')[2], 'on 0 ready on')
+        # and back needs no room
+        self.assertEqual(self.run_cli('off', RECOMP_FULL='0')[2], 'off 0 ready')
+        self.assertEqual(self.content('default.xbe'), self.game)
+
+    def test_setting_up_twice(self):
+        for _ in range(2):
+            self.assertEqual(self.run_cli('build')[2].split()[1], '0')
+            self.assertEqual(self.run_cli('on')[2], 'on 0 ready on')
+            self.assertEqual((self.content('default.xbe'), self.content('default-original.xbe')),
+                             (self.custom, self.game))
+        self.assertEqual(self.run_cli('remove')[2], 'remove 1 retail')
+        self.assertEqual({name: self.content(name) for name in self.files()}, {'default.xbe': self.game})
+
+    def test_over_an_older_one_from_before_switching(self):
+        (self.folder / 'online.xbe').write_bytes(custom_of(self.game, 7000))
+        self.assertEqual(self.run_cli('build')[1:], [f'old|A Game|0|{self.folder}', 'build 0 ready'])
+        self.assertEqual(self.run_cli('on')[2], 'on 0 ready on')
+        self.assertEqual((self.content('default.xbe'), self.content('default-original.xbe')), (self.custom, self.game))
+
+    def test_a_custom_version_is_never_taken_for_the_original(self):
+        whole = xbe(150_000, 5)
+        for kind in ('patch', 'whole'):
+            for lost in (['default-original.txt'], ['default-original.xbe'],
+                         ['default-original.txt', 'default-original.xbe']):
+                with self.subTest(kind=kind, lost=lost):
+                    for name in self.files():
+                        (self.folder / name).unlink()
+                    self.put_game(self.folder, self.game)
+                    if kind == 'whole':
+                        self.put_whole(whole)
+                    self.assertEqual(self.run_cli('build')[2], 'build 0 ready')
+                    self.assertEqual(self.run_cli('on')[2], 'on 0 ready on')
+                    for name in lost:
+                        (self.folder / name).unlink()
+                    before = {name: self.content(name) for name in self.files()}
+                    for command in ('build', 'on', 'off', 'remove'):
+                        self.run_cli(command)
+                        self.assertEqual({name: self.content(name) for name in self.files()}, before)
+
+    def test_two_recomps_of_one_game(self):
+        second = custom_of(self.game, 9000)
+        self.put_recomp([make_patch.make(self.game, second)], 'zwei', file='zwei.xbe')
+        self.run_cli('build')
+        lines = self.run_cli('on')
+        self.assertEqual(sum(line == 'on 0 ready on' for line in lines), 2)
+        self.assertEqual(self.content('default-original.xbe'), self.game)
+        self.assertEqual(sum(line.startswith('ready|') for line in self.run_cli()), 2)
+        self.assertEqual(sum(line == 'off 0 ready' for line in self.run_cli('off')), 2)
+        self.assertEqual({name: self.content(name) for name in self.files()},
+                         {'default.xbe': self.game, 'online.xbe': self.custom, 'zwei.xbe': second})
+
     def test_sizes_around_the_chunk(self):
         for size in (65535, 65536, 65537, 131072):
             for extra in (0, 1, 65536):
@@ -179,7 +319,7 @@ class Launcher(unittest.TestCase):
 
     def test_bad_recomps_are_left_out(self):
         good = make_patch.make(self.game, self.custom)
-        for name in ('default.xbe', 'DEFAULT.XBE', '../online.xbe', '..\\online.xbe', 'online', 'a' * 40 + '.xbe', ''):
+        for name in ('default.xbe', 'DEFAULT.XBE', 'default-original.xbe', '../online.xbe', '..\\online.xbe', 'online', 'a' * 40 + '.xbe', ''):
             self.put_recomp([good], file=name)
             self.assertEqual(self.run_cli(), ['recomps 0 bad 1'], name)
         self.put_recomp([good, b'RCP1'])

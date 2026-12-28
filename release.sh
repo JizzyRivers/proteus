@@ -23,7 +23,9 @@ import zipfile
 from pathlib import Path
 
 version, *others = sys.argv[1:]
-files = {'default.xbe': Path('out/launcher/default.xbe').read_bytes(), 'LICENSE.txt': Path('LICENSE').read_bytes()}
+files = {'default.xbe': Path('out/launcher/default.xbe').read_bytes(),
+         'LICENSE.txt': b'\n\n'.join(Path(one).read_bytes() for one in
+                                  ('LICENSE', 'fonts/Archivo-OFL.txt', 'fonts/Rakkas-OFL.txt'))}
 for folder in map(Path, ['out/downloads/tsfp', *others]):
     for one in folder.iterdir():
         files[f'recomps/{folder.name}/{one.name}'] = one.read_bytes()

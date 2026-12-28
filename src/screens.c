@@ -1,0 +1,658 @@
+/* SPDX-License-Identifier: BSD-2-Clause OR CC0-1.0
+
+SCREENS.C: the menu on the left, Proteus on the right. Positions are pixels of
+640x480, for text the line the letters stand on. */
+
+#include "proteus.h"
+#include "screens.h"
+
+#include <math.h>
+#include <stdio.h>
+#include <string.h>
+
+enum
+{
+	LEFT = 48, RIGHT = 592, MENU = 338, ROOM = 290,
+	ROWS = 8, ROW_TOP = 132, ROW_HIGH = 25, ACTION_HIGH = 36,
+	GONE = 0x9FA08C
+};
+
+static const view *v;
+static uint32_t clock_now;
+
+/* ---------- him */
+
+int screen_shape(int percent)
+{
+	static const int starts[SHAPES] = { 0, 2, 18, 34, 50, 66, 82 };
+	int shape;
+
+	if (percent >= 98)
+		return MAN;
+	for (shape = SHAPES - 1; shape > 0 && percent < starts[shape]; shape--)
+		;
+	return shape;
+}
+
+/* he turns into the one that belongs here, from whatever he is at that moment */
+static const proteus *him(int shape)
+{
+	static proteus from, shown;
+	static int now_shape = -1;
+	static uint32_t since;
+	uint32_t passed = clock_now - since, time = v->unpacking ? 700 : 420;
+	float t;
+
+	if (now_shape < 0)
+	{
+		shown = proteus_shapes[shape];
+		now_shape = shape;
+		since = clock_now - 1000;
+	}
+	else if (shape != now_shape)
+	{
+		from = shown;
+		now_shape = shape;
+		since = clock_now;
+		passed = 0;
+	}
+	if (passed < time)
+	{
+		t = (float)passed / time;
+		proteus_between(&from, &proteus_shapes[shape], t * t * (3 - 2 * t), &shown);
+	}
+	else
+		shown = proteus_shapes[shape];
+	return &shown;
+}
+
+static float open_eye(void)
+{
+	return clock_now % 5300 < 110 || clock_now % 7900 < 110 ? 0.12f : 1;
+}
+
+/* the cursor goes 45% of the way that is left every 1/15 second */
+static float glide(float to, int id)
+{
+	static float at;
+	static int last_id = -1;
+	static uint32_t before;
+	float passed = (clock_now - before) * 0.001f;
+
+	before = clock_now;
+	if (id != last_id || passed > 0.5f)
+		at = to;
+	last_id = id;
+	at += (to - at) * (1 - powf(0.55f, passed * 15));
+	if (fabsf(to - at) < 0.5f)
+		at = to;
+	return at;
+}
+
+/* ---------- what every screen has */
+
+static void picture(const proteus *shape, float look_x, float look_y, float dx, float dy)
+{
+	sway((clock_now % 62832) * 0.002f);
+	rectangle(330, 0, WIDTH, 424, proteus_ground(shape));
+	head(shape, dx, dy, look_x, look_y, open_eye());
+	sheet();
+}
+
+typedef struct { const char *key, *words; } button;
+
+static int key(int x, const char *name)
+{
+	static const float sizes[6] = { 1, 0.92f, 1.06f, 0.95f, 1.03f, 0.94f };
+	corner points[6];
+	point line[48];
+	int i, n;
+
+	if (name[1])
+		return (int)text(x, 415, FACE_KEY, FOAM, name) + 6;
+	for (i = 0; i < 6; i++)
+	{
+		points[i].x = x + 11 + 12 * cosf(i * 1.0471976f) * sizes[i];
+		points[i].y = 408 + 12 * sinf(i * 1.0471976f) * sizes[i];
+		points[i].corner = 0;
+	}
+	n = outline(points, 6, 8, line);
+	for (i = 0; i < n; i++)
+		shape_point(line[i].x, line[i].y);
+	shape_fill(FOAM);
+	text(x + 11 - (int)(text_width(FACE_KEY, name) / 2 + 0.5f), 415, FACE_KEY, SHEET, name);
+	return x + 28;
+}
+
+static void buttons(const button *list, int count)
+{
+	int i, x = LEFT;
+
+	for (i = 0; i < count; i++)
+	{
+		x = key(x, list[i].key);
+		x = (int)text(x, 415, FACE_TEXT_2, FOAM, list[i].words) + 14;
+	}
+	x = key(x, "Y");
+	x = (int)text(x, 415, FACE_TEXT_2, FOAM, v->muted ? "music on" : "mute") + 14;
+	if ((v->screen == GAMES || v->screen == GAME) && v->room[0] && x + text_width(FACE_QUIET, v->room) <= RIGHT)
+		text_right(RIGHT, 415, FACE_QUIET, QUIET, v->room);
+}
+
+/* the line at the bottom, 75 pixels a second */
+static void scroller(void)
+{
+	static const char *const words[] =
+	{
+		"PROTEUS, the old man of the sea.   ",
+		"he turns into a lion, a serpent, a leopard, a boar, water and a tree. hold on n he tells u the truth.          ",
+		"your original is always kept, switch back whenever u want.          ",
+		"the tune is the song of seikilos, carved in stone near ephesus some 1900 years ago. oldest whole song there is.          ",
+		"thanks to nrgst183, team resurgent, xboxdev + everybody still making stuff for this box.          "
+	};
+	static int widths[5], total;
+	int i, x;
+
+	if (!total)
+		for (i = 0; i < 5; i++)
+			total += widths[i] = (int)(text_width(FACE_TEXT, words[i]) + 0.5f);
+	x = LEFT - (int)((uint64_t)clock_now * 75 / 1000 % total);
+	for (i = 0; x < WIDTH; x += widths[i], i = (i + 1) % 5)
+		if (x + widths[i] > 0)
+			text(x, 444, FACE_TEXT, AMBER, words[i]);
+}
+
+static void finish(const button *list, int count)
+{
+	wordmark();
+	text_right(330, 50, FACE_KEY, AMBER, v->version);
+	buttons(list, count);
+	scroller();
+}
+
+static void rule(int y) { rectangle(LEFT, y, MENU, y + 2, mix(SHEET, FOAM, 0.25f)); }
+
+/* a folder on two lines at most: the middle of it goes first, never the drive
+or the last folder. How many lines it took */
+static int folder(int y, const char *path, int most)
+{
+	const char *part[32];
+	char line[2][160];
+	int size[32], parts = 0, drop, i, lines, first, last;
+
+	while (parts < 32)
+	{
+		const char *end = strchr(path, '\\');
+
+		part[parts] = path;
+		size[parts++] = end ? (int)(end + 1 - path) : (int)strlen(path);
+		if (!end)
+			break;
+		path = end + 1;
+	}
+	for (drop = 0; ; drop++)
+	{
+		first = parts / 2 - drop / 2;
+		first = first < 1 ? 1 : first;
+		last = first + drop < parts - 1 ? first + drop : parts - 1;
+		if (!drop)
+			first = last = parts;
+		lines = 0;
+		line[0][0] = 0;
+		for (i = 0; i < parts && lines < most; i++)
+		{
+			char piece[160];
+
+			if (i == first)
+			{
+				snprintf(piece, sizeof(piece), "...\\");
+				i = last - 1;
+			}
+			else
+				snprintf(piece, sizeof(piece), "%.*s", size[i], part[i]);
+			if (line[lines][0] && (strlen(line[lines]) + strlen(piece) >= sizeof(line[0])
+				|| text_width(FACE_QUIET, line[lines]) + text_width(FACE_QUIET, piece) > ROOM))
+			{
+				if (++lines == most)
+					break;
+				line[lines][0] = 0;
+			}
+			strcat(line[lines], piece);
+		}
+		if (lines < most)
+			break;
+		if (drop >= parts)
+		{
+			/* even the last folder is too long: text_fit cuts it */
+			snprintf(line[0], sizeof(line[0]), "%.*s...\\", size[0], part[0]);
+			lines = most - 1;
+			strcpy(line[1], line[0]);
+			snprintf(line[lines] + strlen(line[lines]) * !lines, 80, "%s", part[parts - 1]);
+			break;
+		}
+	}
+	lines = lines < most ? lines + 1 : most;
+	for (i = 0; i < lines; i++)
+		text_fit(LEFT, y + i * 19, ROOM, FACE_QUIET, 2, QUIET, line[i]);
+	return lines;
+}
+
+/* on as many lines as it needs, two at most */
+static void sentence(int y, const char *words)
+{
+	char first[80];
+	int length = (int)strlen(words), end;
+
+	if (text_width(FACE_TEXT, words) <= ROOM)
+	{
+		text(LEFT, y, FACE_TEXT, FOAM, words);
+		return;
+	}
+	for (end = length; end > 0; end--)
+	{
+		if (words[end] != ' ')
+			continue;
+		snprintf(first, sizeof(first), "%.*s", end, words);
+		if (text_width(FACE_TEXT, first) <= ROOM)
+			break;
+	}
+	if (end <= 0)
+	{
+		text_fit(LEFT, y, ROOM, FACE_TEXT, 3, FOAM, words);
+		return;
+	}
+	text(LEFT, y, FACE_TEXT, FOAM, first);
+	text_fit(LEFT, y + 22, ROOM, FACE_TEXT, 3, FOAM, words + end + 1);
+}
+
+/* ---------- the screens */
+
+static const char *state_words(const recomp_install *install)
+{
+	switch (install->state)
+	{
+	case INSTALL_READY: return "ready";
+	case INSTALL_OLD: return "needs an update";
+	case INSTALL_RETAIL: return "not set up yet";
+	case INSTALL_PACKED: return "packed, unpack it first";
+	default: return "not a version it knows";
+	}
+}
+
+/* he counts his seals, as in the odyssey: one comes up for every game */
+static void draw_looking(void)
+{
+	static const button list[] = { { "B", "stop" } };
+	static float seals;
+	static uint32_t before;
+	float passed = (clock_now - before) / 350.0f;
+	const proteus *shape = him(MAN);
+	char line[40];
+	int row, i;
+
+	before = clock_now;
+	seals = v->found < seals || passed > 3 ? 0 : seals + passed;
+	seals = seals > v->found ? v->found : seals;
+	picture(shape, -6, 4, 0, 0);
+	beard(shape);
+	for (row = 0; row < 2; row++)
+	{
+		int y = 300 + row * 56, page = v->found > 10 ? (v->found - 1) / 10 * 10 : 0;
+
+		for (i = 0; i < 5; i++)
+		{
+			float up = seals - page - row * 5 - i;
+
+			if (up > 0)
+				seal(50 + i * 58, y - 1 + (1 - (up > 1 ? 1 : up)) * 34, 0.46f, up <= 1 ? 1 : 0);
+		}
+		rectangle(LEFT, y, MENU, y + 18, INSET);
+		rectangle(LEFT, y + 18, MENU, y + 36, SHEET);
+	}
+	text(LEFT, 172, FACE_TITLE, FOAM, "looking for your games");
+	snprintf(line, sizeof(line), "%d found so far", v->found);
+	text(LEFT, 200, FACE_ACTION, AMBER, line);
+	folder(224, v->what, 1);
+	finish(list, v->can_stop);
+}
+
+static void draw_none(void)
+{
+	static const button list[] = { { "X", "look in every image" }, { "BACK", "exit" }, { "WHITE", "account" } };
+	const proteus *shape = him(TREE);
+	int i;
+
+	picture(shape, -4, 3, 0, 0);
+	beard(shape);
+	if (!v->recomps)
+	{
+		text(LEFT, 176, FACE_BIG, AMBER, "nothing in here");
+		sentence(206, "the recomps folder next to the launcher is empty. install it again");
+	}
+	else
+	{
+		text(LEFT, 176, FACE_BIG, AMBER, "no games found");
+		text_fit(LEFT, 206, ROOM, FACE_TEXT, 3, FOAM, "you need your own copy on the drive:");
+		text_fit(LEFT, 228, ROOM, FACE_TEXT, 3, FOAM, "a folder like E:\\Games\\Your Game,");
+		text_fit(LEFT, 250, ROOM, FACE_TEXT, 3, FOAM, "or a .cci or .iso. it knows these:");
+		for (i = 0; i < v->recomps && i < 5; i++)
+			text_fit(LEFT, 278 + i * 21, ROOM, FACE_QUIET, 2, QUIET, v->list[i].name);
+	}
+	finish(list, 3);
+}
+
+static void bad_ones(int y)
+{
+	char line[48];
+
+	snprintf(line, sizeof(line), "%d recomp%s could not be read", v->bad, v->bad == 1 ? "" : "s");
+	text_fit(LEFT, y, ROOM, FACE_TEXT, 3, AMBER, line);
+}
+
+static const button home_buttons[] = { { "A", "open" }, { "X", "look again" }, { "BACK", "exit" }, { "WHITE", "account" } };
+
+static void draw_home(void)
+{
+	const recomp_install *install = &v->installs[0];
+	const recomp *mine = &v->list[install->recomp];
+	const proteus *shape = him(MAN);
+	char line[40];
+
+	picture(shape, -4, 1, 0, 0);
+	slot(150, 194, proteus_ground(shape));
+	beard(shape);
+	text_fit(LEFT, 181, ROOM, FACE_NAME, 4, INK, mine->name);
+	text_fit(LEFT, 232, ROOM, FACE_TITLE, 1, FOAM, mine->play);
+	text_fit(LEFT, 258, ROOM, FACE_TEXT, 3, AMBER, install->state != INSTALL_READY ? state_words(install)
+		: install->on ? "on, your dashboard starts it" : "off, your dashboard starts the original");
+	snprintf(line, sizeof(line), "version %s", mine->version);
+	text_fit(LEFT, 280, ROOM, FACE_TEXT, 3, FOAM, line);
+	folder(302, install->folder, 2);
+	rule(340);
+	if (v->bad)
+		bad_ones(366);
+	else
+		text(LEFT, 366, FACE_TEXT, QUIET, "1 game found");
+	finish(home_buttons, 4);
+}
+
+static void draw_list(void)
+{
+	static const char *const short_words[] = { "not supported", "not set up", "update", "", "packed" };
+	const recomp_install *install = &v->installs[v->row];
+	const recomp *mine = &v->list[install->recomp];
+	static int first;
+	float at;
+	int pass, i, look;
+	const proteus *shape = him(MAN);
+	char line[100];
+
+	first = v->row < first ? v->row : v->row >= first + ROWS ? v->row - ROWS + 1 : first;
+	first = first + ROWS > v->found ? (v->found > ROWS ? v->found - ROWS : 0) : first;
+	at = glide(ROW_TOP + (v->row - first) * ROW_HIGH, GAMES);
+	look = (int)(at - 190) / 30;
+	picture(shape, -4, look < -3 ? -3 : look > 4 ? 4 : look, 0, 0);
+	slot(at, at + ROW_HIGH + 2, proteus_ground(shape));
+	beard(shape);
+	/* light letters, and dark ones only inside the slot */
+	for (pass = 0; pass < 2; pass++)
+	{
+		if (pass)
+			text_rows((int)(at + 0.5f), (int)(at + 0.5f) + ROW_HIGH + 2);
+		for (i = first; i < v->found && i < first + ROWS; i++)
+		{
+			const recomp_install *one = &v->installs[i];
+			const char *words = one->state == INSTALL_READY && !one->on ? "off" : short_words[one->state];
+			int y = ROW_TOP + (i - first) * ROW_HIGH + 20, width = (int)text_width(FACE_STATE, words);
+			uint32_t quiet = mix(FOAM, SHEET, 0.45f);
+
+			text_fit(LEFT, y, ROOM - (width ? width + 10 : 0), FACE_ROW, 4,
+				pass ? INK : one->state == INSTALL_UNKNOWN ? quiet : FOAM, v->list[one->recomp].name);
+			text_right(MENU, y, FACE_STATE, pass ? INK : one->state == INSTALL_UNKNOWN ? quiet : AMBER, words);
+		}
+	}
+	text_rows(0, HEIGHT);
+	rule(340);
+	if (v->bad && v->row == v->found - 1)
+		bad_ones(364);
+	else
+	{
+		snprintf(line, sizeof(line), "%s %s, %s", mine->play, mine->version, state_words(install));
+		text_fit(LEFT, 364, ROOM, FACE_TEXT, 3, FOAM, line);
+	}
+	folder(387, install->folder, 1);
+	finish(home_buttons, 4);
+}
+
+static void draw_actions(int top, uint32_t color, const proteus *shape)
+{
+	static const char *const names[ACTIONS] = { "unpack it", "set up ", "play ", "play the original", "switch to ", "remove " };
+	const recomp_install *install = &v->installs[v->chosen];
+	const recomp *mine = &v->list[install->recomp];
+	int high = v->action_count * ACTION_HIGH > 350 - top ? (350 - top) / v->action_count : ACTION_HIGH;
+	int pass, i;
+	float at = 0;
+	char line[80];
+
+	if (v->action_count)
+	{
+		at = glide(top + v->row * high, 100 + v->outcome * 10 + v->action_count);
+		slot(at, at + high - 2, color);
+	}
+	if (shape)
+		beard(shape);
+	else
+		bare_line();
+	for (pass = 0; pass < 2; pass++)
+	{
+		if (pass)
+			text_rows((int)(at + 0.5f), (int)(at + 0.5f) + high - 2);
+		for (i = 0; i < v->action_count; i++)
+		{
+			int action = v->actions[i];
+
+			snprintf(line, sizeof(line), "%s%s",
+				action == SET_UP && install->state == INSTALL_OLD ? "update " : names[action],
+				action == PLAY_RETAIL || action == UNPACK ? ""
+					: action == SWITCH && install->on ? "the original" : mine->play);
+			text_fit(LEFT, top + i * high + high / 2 + 6 - (high < 26), ROOM, high < 26 ? FACE_TEXT : FACE_ACTION, 3, pass ? INK : FOAM, line);
+		}
+	}
+	text_rows(0, HEIGHT);
+}
+
+static void draw_game(void)
+{
+	static const button list[] = { { "A", "choose" }, { "B", "back" }, { "BACK", "exit" } };
+	/* where the drops start, and how long they are */
+	static const short drops[6][3] =
+		{ {502,190,40}, {536,232,58}, {576,212,34}, {548,272,30}, {480,262,26}, {470,352,30} };
+	const recomp_install *install = &v->installs[v->chosen];
+	const recomp *mine = &v->list[install->recomp];
+	const proteus *shape = him(v->outcome ? MAN : BOAR);
+	char line[80];
+	int i, y;
+
+	if (v->outcome == WENT_WRONG)
+	{
+		/* he turned to water and ran out between the fingers */
+		sway((clock_now % 62832) * 0.002f);
+		rectangle(330, 0, WIDTH, 424, GONE);
+		hands(&proteus_shapes[MAN], 0.35f, -20, -10);
+		for (i = 0; i < 6; i++)
+		{
+			float t = ((clock_now + i * 370) % 1400) / 1400.0f, size = t < 0.2f ? t * 5 : 1;
+
+			drop(drops[i][0], drops[i][1] - 20 + t * t * 150, drops[i][2] * size);
+		}
+		sheet();
+		draw_actions(268, GONE, NULL);
+		text_fit(LEFT, 196, ROOM, FACE_BIG, 1, AMBER, v->title);
+		sentence(224, v->notice);
+	}
+	else
+	{
+		picture(shape, -4, 1, 0, 0);
+		draw_actions(234, proteus_ground(shape), shape);
+		if (v->outcome)
+		{
+			hands(shape, 1, 8, -26);
+			text_fit(LEFT, 196, ROOM, FACE_BIG, 1, AMBER, v->title);
+			text_fit(LEFT, 222, ROOM, FACE_TEXT, 3, FOAM, v->notice);
+		}
+		else
+		{
+			if (install->state == INSTALL_UNKNOWN)
+				snprintf(line, sizeof(line), "%s", state_words(install));
+			else
+				snprintf(line, sizeof(line), "%s %s, %s", mine->play, mine->version, state_words(install));
+			text_fit(LEFT, 173, ROOM, FACE_TEXT, 3, AMBER, line);
+			folder(194, install->folder, 2);
+		}
+	}
+	text_fit(LEFT, 150, ROOM, FACE_NAME, 4, FOAM, mine->name);
+	rule(352);
+	y = 376;
+	if (install->state == INSTALL_UNKNOWN && !v->outcome)
+	{
+		int length = snprintf(line, sizeof(line), "its code, to ask for it: ");
+
+		for (i = 0; i < 8; i++)
+			length += snprintf(line + length, sizeof(line) - length, "%02x", install->hash[i]);
+		text_fit(LEFT, y, ROOM, FACE_QUIET, 2, QUIET, line);
+	}
+	else if (v->outcome == WENT_WELL && install->state != INSTALL_READY)
+		folder(y, install->folder, 1);
+	else
+		text_fit(LEFT, y, ROOM, FACE_QUIET, 2, QUIET, install->image[0] ? "your image stays as it is"
+			: install->state != INSTALL_READY ? "your original is kept, you can switch back"
+			: install->on ? "on: your dashboard starts it" : "off: your dashboard starts the original");
+	finish(list, 3);
+}
+
+static void draw_working(void)
+{
+	static const button list[] = { { "B", "hold it to stop" } };
+	const recomp *mine = &v->list[v->installs[v->chosen].recomp];
+	const proteus *shape = him(v->unpacking ? screen_shape(v->percent) : BOAR);
+	uint32_t ground = proteus_ground(shape);
+	float phase = (clock_now % 62832) * 0.002f, grip = v->grip;
+	float dx = 1.5f * sinf(phase * 9), dy = 1.2f * sinf(phase * 7);
+	int percent = v->percent < 0 ? 0 : v->percent > 100 ? 100 : v->percent;
+	char line[16];
+
+	picture(shape, 3, 2, dx, dy);
+	beard(shape);
+	hands(shape, grip, dx + 8, dy - 26);
+	shape_point(46, 266);
+	shape_point(190, 265);
+	shape_point(336, 266);
+	shape_point(337, 297);
+	shape_point(180, 298);
+	shape_point(47, 297);
+	shape_fill(INSET);
+	rectangle(50, 270, 50 + 283 * percent / 100, 293, ground);
+	text_fit(LEFT, 150, ROOM, FACE_NAME, 4, FOAM, mine->name);
+	snprintf(line, sizeof(line), "%d%%", percent);
+	text(LEFT, 252, FACE_NUMBER, ground, line);
+	text_right(336, 252, FACE_ACTION, FOAM, v->unpacking ? "unpacking" : "setting up");
+	text_fit(LEFT, 322, ROOM, FACE_TEXT, 3, FOAM, v->what);
+	if (v->unpacking)
+		text_fit(LEFT, 352, ROOM, FACE_QUIET, 2, QUIET, "this takes some minutes, but only once");
+	finish(list, v->can_stop);
+}
+
+/* linking.c does the work: he is held until he says whose Xbox it is */
+static void draw_account(void)
+{
+	static const button stop[] = { { "B", "stop" } };
+	static const button link_it[] = { { "A", "link it" }, { "B", "back" }, { "BACK", "exit" } };
+	static const button again[] = { { "A", "link another" }, { "B", "back" }, { "BACK", "exit" } };
+	const linking_state *link = &v->link;
+	int waiting = link->step == LINKING_CODE, linked = link->step == LINKING_IDLE && link->user[0];
+	const proteus *shape = him(waiting ? SERPENT : link->step == LINKING_BUSY ? LEOPARD
+		: link->step == LINKING_FAILED ? WATER : MAN);
+	char line[100];
+	int i;
+
+	picture(shape, waiting ? -5 : -4, waiting ? 3 : 1, 0, 0);
+	if (waiting)
+		slot(240, 304, proteus_ground(shape));
+	beard(shape);
+	if (linked)
+		hands(shape, 1, 8, -26);
+	text(LEFT, 150, FACE_NAME, FOAM, "xboxhomebrew account");
+	rule(352);
+	if (waiting)
+	{
+		text_fit(LEFT, 178, ROOM, FACE_TEXT, 3, FOAM, "on your phone or pc go to");
+		text_fit(LEFT, 202, ROOM, FACE_ACTION, 3, AMBER, "xboxhomebrew.store/account");
+		text_fit(LEFT, 226, ROOM, FACE_TEXT, 3, FOAM, "sign in n type this in:");
+		snprintf(line, sizeof(line), "%.3s", link->code);
+		i = (int)text(LEFT, 294, FACE_CODE, INK, line);
+		text(i + 20, 294, FACE_CODE, INK, link->code + strlen(line));
+		snprintf(line, sizeof(line), "waiting for you%.*s", (int)(clock_now / 500 % 4), "...");
+		text(LEFT, 334, FACE_TEXT, FOAM, line);
+		text_fit(LEFT, 376, ROOM, FACE_QUIET, 2, QUIET, "the code is good for ten minutes");
+		finish(stop, 1);
+		return;
+	}
+	if (link->step == LINKING_BUSY)
+	{
+		text_fit(LEFT, 196, ROOM, FACE_BIG, 1, AMBER, "hold on");
+		sentence(224, link->words);
+		finish(stop, 1);
+		return;
+	}
+	if (link->step == LINKING_FAILED)
+	{
+		text_fit(LEFT, 196, ROOM, FACE_BIG, 1, AMBER, "he got away");
+		sentence(224, link->words);
+	}
+	else if (linked)
+	{
+		text_fit(LEFT, 196, ROOM, FACE_BIG, 1, AMBER, "linked");
+		text_fit(LEFT, 226, ROOM, FACE_NAME, 4, FOAM, link->user);
+		text_fit(LEFT, 262, ROOM, FACE_TEXT, 3, FOAM, "maps you send in from a game");
+		text_fit(LEFT, 284, ROOM, FACE_TEXT, 3, FOAM, "are under your name now");
+	}
+	else
+	{
+		text_fit(LEFT, 196, ROOM, FACE_BIG, 1, AMBER, "not linked yet");
+		text_fit(LEFT, 226, ROOM, FACE_TEXT, 3, FOAM, "link this xbox, then maps you send in");
+		text_fit(LEFT, 248, ROOM, FACE_TEXT, 3, FOAM, "from a game are under your name.");
+		text_fit(LEFT, 270, ROOM, FACE_TEXT, 3, FOAM, "once, for every game that has it");
+	}
+	if (link->user[0] && !linked)
+		snprintf(line, sizeof(line), "still linked to %s", link->user);
+	else
+		snprintf(line, sizeof(line), "%s", linked ? "unlink it on xboxhomebrew.store/account" : "it works fine without one too");
+	text_fit(LEFT, 376, ROOM, FACE_QUIET, 2, QUIET, line);
+	finish(link->user[0] ? again : link_it, 3);
+}
+
+void screen_draw(const view *what, uint32_t now)
+{
+	static int made;
+
+	if (!made)
+		wordmark_make();
+	made = 1;
+	v = what;
+	clock_now = now;
+	switch (v->screen)
+	{
+	case LOOKING: draw_looking(); break;
+	case GAMES:
+		if (!v->found)
+			draw_none();
+		else if (v->found == 1)
+			draw_home();
+		else
+			draw_list();
+		break;
+	case GAME: draw_game(); break;
+	case WORKING: draw_working(); break;
+	case ACCOUNT: draw_account(); break;
+	}
+}
