@@ -25,7 +25,8 @@ from pathlib import Path
 version, *others = sys.argv[1:]
 files = {'default.xbe': Path('out/launcher/default.xbe').read_bytes(),
          'LICENSE.txt': b'\n\n'.join(Path(one).read_bytes() for one in
-                                  ('LICENSE', 'fonts/Archivo-OFL.txt', 'fonts/Rakkas-OFL.txt')),
+                                  ('LICENSE', 'fonts/Archivo-OFL.txt', 'fonts/Rakkas-OFL.txt',
+                                               'src/bearssl/LICENSE.txt')),
          'patches/README.md': Path('docs/PATCHES.md').read_bytes()}
 for folder in map(Path, ['out/downloads/tsfp', *others]):
     for one in folder.iterdir():
