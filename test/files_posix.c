@@ -9,6 +9,7 @@ n written bytes. */
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <sys/statvfs.h>
 #include <unistd.h>
 
 file file_open(const char *path)
@@ -34,6 +35,8 @@ int file_write(file handle, const void *data, uint32_t length)
 	return !(full && written > atol(full)) && fwrite(data, 1, length, handle) == length;
 }
 
+int file_seek(file handle, uint64_t at) { return !fseeko(handle, at, SEEK_SET); }
+
 uint32_t file_size(file handle)
 {
 	struct stat info;
@@ -46,7 +49,7 @@ int file_exists(const char *path) { return !access(path, F_OK); }
 int file_delete(const char *path) { return !unlink(path); }
 int file_move(const char *from, const char *to) { return !rename(from, to); }
 
-int folder_next(void **state, const char *path, char *name, int size)
+int folder_next(void **state, const char *path, int files, char *name, int size)
 {
 	struct dirent *entry;
 
@@ -54,7 +57,7 @@ int folder_next(void **state, const char *path, char *name, int size)
 		return 0;
 	while ((entry = readdir(*state)))
 	{
-		if (entry->d_type == DT_DIR && entry->d_name[0] != '.')
+		if (entry->d_type == (files ? DT_REG : DT_DIR) && entry->d_name[0] != '.')
 		{
 			snprintf(name, size, "%s", entry->d_name);
 			return 1;
@@ -69,4 +72,14 @@ void folder_stop(void **state)
 	if (*state)
 		closedir(*state);
 	*state = 0;
+}
+
+int folder_make(const char *path) { return !mkdir(path, 0777) || !access(path, F_OK); }
+int folder_remove(const char *path) { return !rmdir(path); }
+
+uint64_t drive_room(const char *path)
+{
+	struct statvfs info;
+
+	return statvfs(path, &info) ? 0 : (uint64_t)info.f_bavail * info.f_frsize;
 }

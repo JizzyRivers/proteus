@@ -7,7 +7,7 @@ Never writes to the player's own xbe. docs/FORMAT.md has the files. */
 #ifndef RECOMP_H
 #define RECOMP_H
 
-#include "files.h"
+#include "image.h"
 
 enum
 {
@@ -36,13 +36,15 @@ enum
 	INSTALL_UNKNOWN,	/* the right game, but not a version there is a patch for */
 	INSTALL_RETAIL,		/* can be set up */
 	INSTALL_OLD,		/* set up, by another version of the patch */
-	INSTALL_READY
+	INSTALL_READY,
+	INSTALL_PACKED		/* a disc image: has to be unpacked to a folder first */
 };
 
 typedef struct
 {
 	int recomp, patch, state;
 	char folder[PATH_SIZE];		/* no slash at the end */
+	char image[64];				/* its file in that folder, "" when it is a normal folder */
 	uint8_t hash[32];			/* of default.xbe as it is */
 } recomp_install;
 
@@ -52,26 +54,44 @@ enum
 	RECOMP_CANT_READ,
 	RECOMP_CANT_WRITE,		/* nearly always a full drive */
 	RECOMP_WRONG_GAME,
-	RECOMP_BAD_PATCH
+	RECOMP_BAD_PATCH,
+	RECOMP_BAD_IMAGE,
+	RECOMP_STOPPED
 };
-
-/* called now and then with how far it is, 0 to 100 */
-typedef void (*recomp_progress)(int percent, const char *what);
 
 /* reads every <folder>/<name>/recomp.ini; how many were good. Ones it cannot
 use are left out and counted in *bad */
 int recomps_load(recomp *list, int size, const char *folder, int *bad);
 
-/* looks for the games in one drive (or folder): adds to list, new count */
-int recomps_find(const recomp *list, int count, const char *root,
-	recomp_install *installs, int found, int size, recomp_progress progress);
+/* looks for the games in one drive (or folder): adds to list, new count.
+Beside a disc image there is a small default.xbe that starts it, and most have
+the game's title id: only thorough looks inside every image, which takes
+minutes on a drive with a thousand */
+int recomps_find(const recomp *list, int count, const char *root, int thorough,
+	recomp_install *installs, int found, int size, progress_call progress);
+
+/* so that it does not have to look every time. recall: how many it has put in
+installs, or -1 to go and look (no list, or it was for other recomps) */
+int recomps_remember(const recomp *list, int count, const recomp_install *installs, int found,
+	const char *path);
+int recomps_recall(const recomp *list, int count, recomp_install *installs, int size,
+	const char *path, progress_call progress);
+
+/* takes out images of games that are there unpacked too, new count */
+int recomps_tidy(recomp_install *installs, int found);
 
 /* what state is it in now? */
-int recomp_check(const recomp *list, recomp_install *install, recomp_progress progress);
+int recomp_check(const recomp *list, recomp_install *install, progress_call progress);
 
 /* makes the custom xbe. Whatever goes wrong, the one that was there is still
 there, and nothing half done is left over */
-int recomp_build(const recomp *list, const recomp_install *install, recomp_progress progress);
+int recomp_build(const recomp *list, const recomp_install *install, progress_call progress);
+
+/* unpacks a packed one: *install is the new folder then. where is a folder like
+E:\Games to put it in; recomp_room says how much space it takes (0: broken) */
+uint64_t recomp_room(const recomp_install *install);
+int recomp_unpack(const recomp *list, recomp_install *install, const char *where,
+	progress_call progress);
 
 int recomp_remove(const recomp *list, const recomp_install *install);
 

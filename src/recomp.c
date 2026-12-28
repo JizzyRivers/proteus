@@ -52,31 +52,90 @@ static void mask(const recomp_patch *patch, uint8_t *data, uint32_t at, uint32_t
 	}
 }
 
-/* of a whole file; with a patch, the way that patch wants the game hashed */
-static int hash_file(const char *path, const recomp_patch *patch, uint8_t digest[32],
-	recomp_progress progress, const char *what)
+/* a whole xbe, from the drive or out of a disc image */
+typedef struct
+{
+	file from;
+	image *disc;
+	uint32_t sector, size;
+} source;
+
+static int open_source(source *game, const char *folder, const char *image_file, const char *name)
+{
+	static image disc;
+	char path[PATH_SIZE];
+
+	memset(game, 0, sizeof(*game));
+	if (!join(path, folder, image_file[0] ? image_file : name))
+		return 0;
+	if (!image_file[0])
+	{
+		if (!(game->from = file_open(path)))
+			return 0;
+		game->size = file_size(game->from);
+		return 1;
+	}
+	if (!image_open(&disc, path))
+		return 0;
+	game->disc = &disc;
+	if (image_find(&disc, name, &game->sector, &game->size))
+		return 1;
+	image_close(&disc);
+	return 0;
+}
+
+static void close_source(source *game)
+{
+	if (game->disc)
+		image_close(game->disc);
+	else
+		file_close(game->from);
+}
+
+/* in order from the start, in whole chunks but for the last */
+static int read_source(source *game, uint32_t at, uint32_t length)
+{
+	return game->disc
+		? image_read(game->disc, game->sector + at / SECTOR, (length + SECTOR - 1) / SECTOR, chunk)
+		: file_read(game->from, chunk, length);
+}
+
+/* with a patch, the way that patch wants the game hashed */
+static int hash_source(source *game, const recomp_patch *patch, uint8_t digest[32],
+	progress_call progress, const char *what)
 {
 	sha256 hash;
-	uint32_t size, at, length;
-	file from = file_open(path);
-	int good = from != 0;
+	uint32_t at, length;
+	int good = 1;
 
-	if (!good)
-		return 0;
-	size = file_size(from);
+	if (game->from)
+		good = file_seek(game->from, 0);
 	sha256_begin(&hash);
-	for (at = 0; good && at < size; at += length)
+	for (at = 0; good && at < game->size; at += length)
 	{
-		length = size - at < CHUNK ? size - at : CHUNK;
-		good = file_read(from, chunk, length);
+		length = game->size - at < CHUNK ? game->size - at : CHUNK;
+		good = read_source(game, at, length);
 		if (patch)
 			mask(patch, chunk, at, length);
 		sha256_add(&hash, chunk, length);
 		if (progress)
-			progress((int)((uint64_t)at * 100 / size), what);
+			progress((int)((uint64_t)at * 100 / game->size), what);
 	}
-	file_close(from);
 	sha256_end(&hash, digest);
+	return good;
+}
+
+static int hash_file(const char *path, uint8_t digest[32], progress_call progress, const char *what)
+{
+	source one;
+	int good;
+
+	memset(&one, 0, sizeof(one));
+	if (!(one.from = file_open(path)))
+		return 0;
+	one.size = file_size(one.from);
+	good = hash_source(&one, 0, digest, progress, what);
+	file_close(one.from);
 	return good;
 }
 
@@ -202,7 +261,7 @@ int recomps_load(recomp *list, int size, const char *folder, int *bad)
 	int count = 0;
 
 	*bad = 0;
-	while (count < size && folder_next(&state, folder, name, sizeof(name)))
+	while (count < size && folder_next(&state, folder, 0, name, sizeof(name)))
 	{
 		if (join(path, folder, name) && load_recomp(&list[count], path))
 			count++;
@@ -216,25 +275,14 @@ int recomps_load(recomp *list, int size, const char *folder, int *bad)
 /* ---------- finding the games */
 
 /* an xbe's title id, 0 if it is not one */
-static uint32_t xbe_title(const char *path)
+static uint32_t xbe_title(source *game)
 {
-	uint8_t header[0x1000];
-	uint32_t size, certificate, title = 0;
-	file from = file_open(path);
+	uint32_t size = game->size < 0x1000 ? game->size : 0x1000, certificate;
 
-	if (!from)
+	if (size < 0x178 || !read_source(game, 0, size) || memcmp(chunk, "XBEH", 4))
 		return 0;
-	size = file_size(from);
-	if (size > sizeof(header))
-		size = sizeof(header);
-	if (size >= 0x178 && file_read(from, header, size) && !memcmp(header, "XBEH", 4))
-	{
-		certificate = number(header + 0x118) - number(header + 0x104);
-		if (certificate <= size - 12)
-			title = number(header + certificate + 8);
-	}
-	file_close(from);
-	return title;
+	certificate = number(chunk + 0x118) - number(chunk + 0x104);
+	return certificate <= size - 12 ? number(chunk + certificate + 8) : 0;
 }
 
 void recomp_xbe_path(const recomp *list, const recomp_install *install, int custom, char *path)
@@ -243,26 +291,19 @@ void recomp_xbe_path(const recomp *list, const recomp_install *install, int cust
 		path[0] = 0;
 }
 
-int recomp_check(const recomp *list, recomp_install *install, recomp_progress progress)
+static int check(const recomp *list, recomp_install *install, source *game, progress_call progress)
 {
 	const recomp *mine = &list[install->recomp];
 	char path[PATH_SIZE];
 	uint8_t digest[32];
-	uint32_t size;
-	file from;
 	int i;
 
 	install->state = INSTALL_UNKNOWN;
 	install->patch = -1;
-	recomp_xbe_path(list, install, 0, path);
-	if (!(from = file_open(path)))
-		return install->state;
-	size = file_size(from);
-	file_close(from);
 	for (i = 0; i < mine->patches; i++)
 	{
-		if (mine->patch[i].game_size == size
-			&& hash_file(path, &mine->patch[i], digest, progress, "CHECKING YOUR GAME")
+		if (mine->patch[i].game_size == game->size
+			&& hash_source(game, &mine->patch[i], digest, progress, "CHECKING YOUR GAME")
 			&& !memcmp(digest, mine->patch[i].game_hash, 32))
 		{
 			install->patch = i;
@@ -272,69 +313,255 @@ int recomp_check(const recomp *list, recomp_install *install, recomp_progress pr
 	if (install->patch < 0)
 	{
 		/* shown, so that somebody can ask for it to be added */
-		if (!hash_file(path, 0, install->hash, progress, "CHECKING YOUR GAME"))
+		if (!hash_source(game, 0, install->hash, progress, "CHECKING YOUR GAME"))
 			memset(install->hash, 0, 32);
 		return install->state;
 	}
+	if (install->image[0])
+		return install->state = INSTALL_PACKED;
 	install->state = INSTALL_RETAIL;
 	recomp_xbe_path(list, install, 1, path);
 	if (file_exists(path))
 	{
 		install->state = INSTALL_OLD;
-		if (hash_file(path, 0, digest, progress, "CHECKING THE CUSTOM VERSION")
+		if (hash_file(path, digest, progress, "CHECKING THE CUSTOM VERSION")
 			&& !memcmp(digest, mine->patch[install->patch].result_hash, 32))
 			install->state = INSTALL_READY;
 	}
 	return install->state;
 }
 
-static int find(const recomp *list, int count, const char *folder, int depth,
-	recomp_install *installs, int found, int size, recomp_progress progress)
+int recomp_check(const recomp *list, recomp_install *install, progress_call progress)
 {
-	char path[PATH_SIZE], name[PATH_SIZE];
-	void *state = 0;
+	source game;
+
+	install->state = INSTALL_UNKNOWN;
+	install->patch = -1;
+	if (open_source(&game, install->folder, install->image, "default.xbe"))
+	{
+		check(list, install, &game, progress);
+		close_source(&game);
+	}
+	return install->state;
+}
+
+/* is this one of the games? image_file is "" for a normal folder */
+static int look_at(const recomp *list, int count, const char *folder, const char *image_file,
+	recomp_install *installs, int found, int size, progress_call progress)
+{
+	source game;
 	uint32_t title;
 	int i, j;
 
+	if (strlen(image_file) >= sizeof(installs->image)
+		|| !open_source(&game, folder, image_file, "default.xbe"))
+		return found;
+	title = xbe_title(&game);
+	for (i = 0; title && i < count && found < size; i++)
+	{
+		for (j = 0; j < list[i].patches && list[i].patch[j].title != title; j++)
+			;
+		if (j == list[i].patches)
+			continue;
+		memset(&installs[found], 0, sizeof(installs[found]));
+		installs[found].recomp = i;
+		strcpy(installs[found].folder, folder);
+		strcpy(installs[found].image, image_file);
+		if (game.from)
+			file_seek(game.from, 0);
+		check(list, &installs[found], &game, progress);
+		found++;
+	}
+	close_source(&game);
+	return found;
+}
+
+/* does the small default.xbe beside an image say it is one of the games? */
+static int stub_fits(const recomp *list, int count, const char *folder)
+{
+	source stub;
+	uint32_t title;
+	int i, j;
+
+	if (!open_source(&stub, folder, "", "default.xbe"))
+		return 1;		/* nothing there to say no */
+	title = xbe_title(&stub);
+	close_source(&stub);
+	if (!title)
+		return 1;		/* some do not know their game */
+	for (i = 0; i < count; i++)
+		for (j = 0; j < list[i].patches; j++)
+			if (list[i].patch[j].title == title)
+				return 1;
+	return 0;
+}
+
+static int find(const recomp *list, int count, const char *folder, int depth, int thorough,
+	recomp_install *installs, int found, int size, progress_call progress)
+{
+	char path[PATH_SIZE], name[PATH_SIZE];
+	void *state = 0;
+	int images = 0;
+
 	if (!join(path, folder, "default.xbe"))
 		return found;
-	if (file_exists(path))
+	/* first: beside an image, default.xbe only starts the image */
+	while (found < size && folder_next(&state, folder, 1, name, sizeof(name)))
 	{
-		title = xbe_title(path);
-		for (i = 0; title && i < count && found < size; i++)
-		{
-			for (j = 0; j < list[i].patches && list[i].patch[j].title != title; j++)
-				;
-			if (j == list[i].patches)
-				continue;
-			memset(&installs[found], 0, sizeof(installs[found]));
-			installs[found].recomp = i;
-			strcpy(installs[found].folder, folder);
-			recomp_check(list, &installs[found], progress);
-			found++;
-		}
-		return found;		/* a game: no more games inside it */
+		if (!image_name(name))
+			continue;
+		if (!images++ && !thorough && !stub_fits(list, count, folder))
+			break;
+		found = look_at(list, count, folder, name, installs, found, size, progress);
 	}
+	folder_stop(&state);
+	if (file_exists(path))		/* a game: no more games inside it */
+		return images ? found : look_at(list, count, folder, "", installs, found, size, progress);
 	if (!depth)
 		return found;
-	while (found < size && folder_next(&state, folder, name, sizeof(name)))
+	while (found < size && folder_next(&state, folder, 0, name, sizeof(name)))
 	{
 		/* saves and caches: many folders, no games */
 		if (same_word(name, "TDATA") || same_word(name, "UDATA") || same_word(name, "CACHE"))
 			continue;
-		if (progress)
-			progress(-1, name);
+		if (progress && progress(-1, name))
+			break;
 		if (join(path, folder, name))
-			found = find(list, count, path, depth - 1, installs, found, size, progress);
+			found = find(list, count, path, depth - 1, thorough, installs, found, size, progress);
 	}
 	folder_stop(&state);
 	return found;
 }
 
-int recomps_find(const recomp *list, int count, const char *root,
-	recomp_install *installs, int found, int size, recomp_progress progress)
+/* ---------- unpacking */
+
+uint64_t recomp_room(const recomp_install *install)
 {
-	return find(list, count, root, DEPTH, installs, found, size, progress);
+	source game;
+	uint64_t room;
+
+	if (!install->image[0] || !open_source(&game, install->folder, install->image, "default.xbe"))
+		return 0;
+	room = image_room(game.disc);
+	close_source(&game);
+	return room;
+}
+
+int recomp_unpack(const recomp *list, recomp_install *install, const char *where,
+	progress_call progress)
+{
+	recomp_install made = *install;
+	source game;
+	char name[sizeof(install->image)], *end;
+	int error;
+
+	/* named after the image, without ".cci", ".1" and " (USA)": 42 is the
+	longest name on the console's drive */
+	strcpy(name, install->image);
+	name[strlen(name) > 4 ? strlen(name) - 4 : 0] = 0;
+	if ((end = strstr(name, ".1")) && !end[2])
+		*end = 0;
+	if ((end = strstr(name, " (")) && end > name)
+		*end = 0;
+	if (snprintf(made.folder, sizeof(made.folder), "%s%s%.32s Unpacked", where, SLASH, name) >= PATH_SIZE)
+		return RECOMP_CANT_WRITE;
+	made.image[0] = 0;
+	if (!install->image[0] || !open_source(&game, install->folder, install->image, "default.xbe"))
+		return RECOMP_BAD_IMAGE;
+	error = folder_make(where) ? image_unpack(game.disc, made.folder, progress) : UNPACK_CANT_WRITE;
+	close_source(&game);
+	if (error)
+		return error == UNPACK_BROKEN ? RECOMP_BAD_IMAGE
+			: error == UNPACK_STOPPED ? RECOMP_STOPPED : RECOMP_CANT_WRITE;
+	recomp_check(list, &made, 0);
+	*install = made;
+	return RECOMP_OK;
+}
+
+int recomps_find(const recomp *list, int count, const char *root, int thorough,
+	recomp_install *installs, int found, int size, progress_call progress)
+{
+	return find(list, count, root, DEPTH, thorough, installs, found, size, progress);
+}
+
+/* ---------- the list of what it found: a line that says for which recomps,
+then <folder>|<image> for each */
+
+static void titles_line(const recomp *list, int count, char *line, int size)
+{
+	int i, j, length = snprintf(line, size, "RCF1");
+
+	for (i = 0; i < count; i++)
+		for (j = 0; j < list[i].patches && length < size; j++)
+			length += snprintf(line + length, size - length, " %08X", (unsigned)list[i].patch[j].title);
+}
+
+static char list_text[16 * 1024], titles[RECOMPS * RECOMP_PATCHES * 9 + 8];
+
+int recomps_remember(const recomp *list, int count, const recomp_install *installs, int found,
+	const char *path)
+{
+	int i, length, good;
+	file to;
+
+	titles_line(list, count, titles, sizeof(titles));
+	length = snprintf(list_text, sizeof(list_text), "%s\n", titles);
+	for (i = 0; i < found && length < (int)sizeof(list_text); i++)
+		if (!i || strcmp(installs[i].folder, installs[i - 1].folder)
+			|| strcmp(installs[i].image, installs[i - 1].image))
+			length += snprintf(list_text + length, sizeof(list_text) - length, "%s|%s\n",
+				installs[i].folder, installs[i].image);
+	if (length >= (int)sizeof(list_text) || !(to = file_create(path)))
+		return 0;
+	good = file_write(to, list_text, length);
+	return file_close(to) && good;
+}
+
+int recomps_recall(const recomp *list, int count, recomp_install *installs, int size,
+	const char *path, progress_call progress)
+{
+	char *line, *next, *image_file;
+	uint32_t length;
+	int found = 0, good;
+	file from = file_open(path);
+
+	if (!from)
+		return -1;
+	length = file_size(from);
+	good = length < sizeof(list_text) && file_read(from, list_text, length);
+	file_close(from);
+	if (!good)
+		return -1;
+	list_text[length] = 0;
+	titles_line(list, count, titles, sizeof(titles));
+	next = strchr(list_text, '\n');
+	if (!next || (size_t)(next - list_text) != strlen(titles) || memcmp(list_text, titles, strlen(titles)))
+		return -1;
+	for (line = next + 1; (next = strchr(line, '\n')); line = next + 1)
+	{
+		*next = 0;
+		image_file = strchr(line, '|');
+		if (!image_file || image_file - line >= PATH_SIZE)
+			return -1;
+		*image_file++ = 0;
+		found = look_at(list, count, line, image_file, installs, found, size, progress);
+	}
+	return found;
+}
+
+int recomps_tidy(recomp_install *installs, int found)
+{
+	int i, j, kept = 0;
+
+	for (i = 0; i < found; i++)
+		for (j = 0; installs[i].state == INSTALL_PACKED && j < found; j++)
+			if (!installs[j].image[0] && installs[j].recomp == installs[i].recomp
+				&& installs[j].patch == installs[i].patch)
+				installs[i].recomp = -1;
+	for (i = 0; i < found; i++)
+		if (installs[i].recomp >= 0)
+			installs[kept++] = installs[i];
+	return kept;
 }
 
 /* ---------- building */
@@ -415,7 +642,7 @@ static int apply_edits(edits *todo, uint8_t *data, uint32_t at, uint32_t length)
 	return 1;
 }
 
-static int write_result(const recomp_patch *patch, file game, file result, recomp_progress progress)
+static int write_result(const recomp_patch *patch, file game, file result, progress_call progress)
 {
 	static edits todo;
 	uint8_t digest[32];
@@ -475,7 +702,7 @@ static int write_result(const recomp_patch *patch, file game, file result, recom
 	return memcmp(digest, patch->result_hash, 32) ? RECOMP_BAD_PATCH : RECOMP_OK;
 }
 
-int recomp_build(const recomp *list, const recomp_install *install, recomp_progress progress)
+int recomp_build(const recomp *list, const recomp_install *install, progress_call progress)
 {
 	const recomp_patch *patch;
 	char game_path[PATH_SIZE], path[PATH_SIZE], new_path[PATH_SIZE];
@@ -483,7 +710,7 @@ int recomp_build(const recomp *list, const recomp_install *install, recomp_progr
 	file game, result;
 	int error;
 
-	if (install->patch < 0)
+	if (install->patch < 0 || install->image[0])
 		return RECOMP_WRONG_GAME;
 	patch = &list[install->recomp].patch[install->patch];
 	recomp_xbe_path(list, install, 0, game_path);
@@ -507,7 +734,7 @@ int recomp_build(const recomp *list, const recomp_install *install, recomp_progr
 	if (!file_close(result) && !error)
 		error = RECOMP_CANT_WRITE;
 	/* what the drive has, not what was sent to it */
-	if (!error && (!hash_file(new_path, 0, digest, progress, "CHECKING IT")
+	if (!error && (!hash_file(new_path, digest, progress, "CHECKING IT")
 		|| memcmp(digest, patch->result_hash, 32)))
 		error = RECOMP_CANT_WRITE;
 	if (!error && !file_move(new_path, path))
@@ -522,7 +749,7 @@ int recomp_remove(const recomp *list, const recomp_install *install)
 	char path[PATH_SIZE];
 
 	recomp_xbe_path(list, install, 1, path);
-	return path[0] && file_delete(path);
+	return !install->image[0] && path[0] && file_delete(path);
 }
 
 const char *recomp_error(int error)
@@ -533,6 +760,8 @@ const char *recomp_error(int error)
 	case RECOMP_CANT_READ: return "could not read your game";
 	case RECOMP_CANT_WRITE: return "could not write it. is the drive full?";
 	case RECOMP_WRONG_GAME: return "this is not the version of the game it needs";
+	case RECOMP_BAD_IMAGE: return "the game's image is damaged or a part is missing";
+	case RECOMP_STOPPED: return "stopped, and cleaned up";
 	default: return "the patch is broken. install the launcher again";
 	}
 }

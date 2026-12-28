@@ -3,8 +3,8 @@
 MAIN.C: the launcher on the Xbox (nxdk): finds the games that have a recomp,
 builds the custom version next to the player's own, starts either one.
 
-Built with TEST_GAME (build.sh test) it first puts the made-up game from
-test/testgame on E:, so all of it can be tried without any real game. */
+Built with TEST_GAME (build.sh test) it first puts the made-up games from
+test/testgame on E:, so all of it can be tried without a real game. */
 
 #include "font8x8_basic.h"
 #include "recomp.h"
@@ -18,7 +18,7 @@ test/testgame on E:, so all of it can be tried without any real game. */
 #include <string.h>
 #include <windows.h>
 
-#define VERSION "0.1"
+#define VERSION "0.2"
 
 enum
 {
@@ -30,7 +30,10 @@ enum
 };
 
 enum { GAMES, GAME };
-enum { SET_UP, PLAY_CUSTOM, PLAY_RETAIL, REMOVE, ACTIONS };
+enum { UNPACK, SET_UP, PLAY_CUSTOM, PLAY_RETAIL, REMOVE, ACTIONS };
+
+/* what it found the last time (cannot be written on a disc: then it looks every time) */
+#define FOUND_FILE "D:\\found.txt"
 
 /* C is the dashboard's and X, Y, Z are caches: no games there. F and up only
 exist on bigger drives */
@@ -43,7 +46,7 @@ enum { DRIVES = sizeof(drives) / sizeof(drives[0]) };
 
 static recomp list[RECOMPS];
 static recomp_install installs[INSTALLS];
-static int recomps, bad, found, screen = GAMES, chosen, row, running = 1;
+static int recomps, bad, found, stopped, can_stop, screen = GAMES, chosen, row, running = 1;
 static int actions[ACTIONS], action_count, notice_color;
 static char notice[80];
 static SDL_GameController *pad;
@@ -98,15 +101,46 @@ static void heading(void)
 
 static void prompts(const char *string) { text(LEFT, 424, DIM, SMALL, string); }
 
+/* the next button pressed, -1 if none. The only place that takes events: the
+controller plugged in while it is busy has to be noticed too */
+static int next_button(void)
+{
+	SDL_Event event;
+
+	while (SDL_PollEvent(&event))
+	{
+		if (event.type == SDL_CONTROLLERDEVICEADDED && !pad)
+			pad = SDL_GameControllerOpen(event.cdevice.which);
+		else if (event.type == SDL_CONTROLLERDEVICEREMOVED && pad)
+		{
+			SDL_GameControllerClose(pad);
+			pad = NULL;
+		}
+		else if (event.type == SDL_CONTROLLERBUTTONDOWN)
+			return event.cbutton.button;
+	}
+	return -1;
+}
+
+static int wants_to_stop(void)
+{
+	int button;
+
+	while (can_stop && (button = next_button()) >= 0)
+		if (button == SDL_CONTROLLER_BUTTON_B)
+			stopped = 1;
+	return stopped;
+}
+
 /* percent below 0: no bar, just what it is looking at */
-static void draw_progress(int percent, const char *what)
+static int draw_progress(int percent, const char *what)
 {
 	static DWORD drawn;
 	DWORD now = GetTickCount();
 	char line[64];
 
 	if (now - drawn < 100)
-		return;
+		return stopped;
 	drawn = now;
 	begin_frame();
 	heading();
@@ -123,7 +157,34 @@ static void draw_progress(int percent, const char *what)
 		if (percent)
 			pb_fill(LEFT, 240, (RIGHT - LEFT) * percent / 100, 14, SELECTED);
 	}
+	if (can_stop)
+		prompts("B  stop");
 	end_frame();
+	return wants_to_stop();
+}
+
+static int draw_unpacking(int percent, const char *what)
+{
+	static DWORD drawn;
+	DWORD now = GetTickCount();
+	char line[64];
+
+	if (now - drawn < 200)
+		return stopped;
+	drawn = now;
+	begin_frame();
+	heading();
+	snprintf(line, sizeof(line), "UNPACKING  %d%%", percent);
+	text(LEFT, 200, TEXT, BIG, line);
+	pb_fill(LEFT, 240, RIGHT - LEFT, 14, PANEL);
+	if (percent)
+		pb_fill(LEFT, 240, (RIGHT - LEFT) * percent / 100, 14, SELECTED);
+	snprintf(line, sizeof(line), "%.58s", what);
+	text(LEFT, 266, DIM, SMALL, line);
+	text(LEFT, 300, DIM, SMALL, "this takes some minutes, but only once");
+	prompts("B  stop");
+	end_frame();
+	return wants_to_stop();
 }
 
 static const char *state_words(const recomp_install *install, int *color)
@@ -134,6 +195,7 @@ static const char *state_words(const recomp_install *install, int *color)
 	case INSTALL_READY: return "ready";
 	case INSTALL_OLD: *color = WARN; return "needs an update";
 	case INSTALL_RETAIL: *color = DIM; return "not set up yet";
+	case INSTALL_PACKED: *color = DIM; return "packed, it has to be unpacked once";
 	default: *color = WARN; return "this version of the game is not supported";
 	}
 }
@@ -154,8 +216,8 @@ static void draw_games(void)
 	else if (!found)
 	{
 		text(LEFT, 100, WARN, BIG, "NO GAMES FOUND");
-		text(LEFT, 136, TEXT, SMALL, "you need your own copy, in a folder on the hard drive,");
-		text(LEFT, 158, TEXT, SMALL, "like E:\\Games\\Your Game\\default.xbe. it knows these:");
+		text(LEFT, 136, TEXT, SMALL, "you need your own copy on the hard drive: a folder like");
+		text(LEFT, 158, TEXT, SMALL, "E:\\Games\\Your Game, or a .cci or .iso. it knows these:");
 		for (i = 0; i < recomps && i < 9; i++)
 			text(LEFT + 18, 190 + i * 22, DIM, SMALL, list[i].name);
 	}
@@ -178,7 +240,7 @@ static void draw_games(void)
 		snprintf(line, sizeof(line), "%d recomp%s could not be read", bad, bad == 1 ? "" : "s");
 		text(LEFT, 402, WARN, SMALL, line);
 	}
-	prompts(found ? "A  open     X  look again     BACK  dashboard" : "X  look again     BACK  dashboard");
+	prompts(found ? "A  open     X  look again     BACK  dashboard" : "X  look inside every image (slow)     BACK  dashboard");
 	end_frame();
 }
 
@@ -186,12 +248,19 @@ static void list_actions(void)
 {
 	int state = installs[chosen].state;
 
+	char path[PATH_SIZE];
+
 	action_count = 0;
+	if (state == INSTALL_PACKED)
+		actions[action_count++] = UNPACK;
 	if (state == INSTALL_READY)
 		actions[action_count++] = PLAY_CUSTOM;
 	if (state == INSTALL_RETAIL || state == INSTALL_OLD)
 		actions[action_count++] = SET_UP;
-	actions[action_count++] = PLAY_RETAIL;
+	/* (beside an image that is the small xbe that starts it, if there is one) */
+	recomp_xbe_path(list, &installs[chosen], 0, path);
+	if (file_exists(path))
+		actions[action_count++] = PLAY_RETAIL;
 	if (state == INSTALL_READY || state == INSTALL_OLD)
 		actions[action_count++] = REMOVE;
 	row = 0;
@@ -224,38 +293,52 @@ static void draw_game(void)
 	}
 	for (i = 0; i < action_count; i++)
 	{
-		static const char *const names[ACTIONS] = { "SET UP ", "PLAY ", "PLAY THE ORIGINAL", "REMOVE " };
+		static const char *const names[ACTIONS] = { "UNPACK FOR ", "SET UP ", "PLAY ", "PLAY THE ORIGINAL", "REMOVE " };
 		int action = actions[i];
 
 		if (i == row)
 			pb_fill(LEFT - 8, 196 + i * 40, RIGHT - LEFT + 16, 34, SELECTED);
-		snprintf(line, sizeof(line), "%s%.22s",
+		snprintf(line, sizeof(line), "%s%.18s",
 			action == SET_UP && install->state == INSTALL_OLD ? "UPDATE " : names[action],
 			action == PLAY_RETAIL ? "" : mine->play);
 		text(LEFT, 201 + i * 40, TEXT, BIG, line);
 	}
 	if (notice[0])
 		text(LEFT, 336, notice_color, SMALL, notice);
-	text(LEFT, 380, DIM, SMALL, "your own default.xbe is never changed");
+	text(LEFT, 380, DIM, SMALL, install->image[0] ? "your image stays as it is"
+		: "your own default.xbe is never changed");
 	prompts("A  choose     B  back     BACK  dashboard");
 	end_frame();
 }
 
 /* ---------- doing */
 
-static void look(void)
+/* 0 what it found the last time, if that is any good; 1 look; 2 look inside
+every image too */
+static void look(int how)
 {
 	char root[4] = "E:";
 	int i;
 
 	draw_progress(-1, "");
-	found = 0;
+	stopped = 0;
 	recomps = recomps_load(list, RECOMPS, "D:\\recomps", &bad);
-	for (i = 0; i < DRIVES; i++)
+	found = how ? -1 : recomps_recall(list, recomps, installs, INSTALLS, FOUND_FILE, draw_progress);
+	if (found <= 0)
 	{
-		root[0] = drives[i].letter;
-		found = recomps_find(list, recomps, root, installs, found, INSTALLS, draw_progress);
+		found = 0;
+		can_stop = 1;
+		for (i = 0; i < DRIVES && recomps && !stopped; i++)
+		{
+			root[0] = drives[i].letter;
+			found = recomps_find(list, recomps, root, how == 2, installs, found, INSTALLS, draw_progress);
+		}
+		can_stop = 0;
 	}
+	found = recomps_tidy(installs, found);
+	if (!stopped)
+		recomps_remember(list, recomps, installs, found, FOUND_FILE);
+	stopped = 0;
 	screen = GAMES;
 	row = 0;
 }
@@ -286,6 +369,64 @@ static void start(int custom)
 	XReboot();
 }
 
+static void set_up(void)
+{
+	recomp_install *install = &installs[chosen];
+	int error = recomp_build(list, install, draw_progress);
+
+	recomp_check(list, install, draw_progress);
+	snprintf(notice, sizeof(notice), "%s", error ? recomp_error(error) : "done. have fun");
+	notice_color = error ? WARN : GOOD;
+}
+
+/* to the drive it is on, or else the first that has room */
+static void unpack(void)
+{
+	recomp_install *install = &installs[chosen];
+	uint64_t room;
+	char where[PATH_SIZE], *end;
+	int i, error;
+
+	draw_progress(-1, "");
+	notice_color = WARN;
+	room = recomp_room(install);
+	if (!room)
+	{
+		snprintf(notice, sizeof(notice), "%s", recomp_error(RECOMP_BAD_IMAGE));
+		return;
+	}
+	/* (a little more, for the custom version and saves) */
+	room += 64 * 1024 * 1024;
+	snprintf(where, sizeof(where), "%s", install->folder);
+	if ((end = strrchr(where, '\\')))
+		*end = 0;
+	if (drive_room(where) < room)
+	{
+		for (i = 0; i < DRIVES; i++)
+		{
+			snprintf(where, sizeof(where), "%c:\\Games", drives[i].letter);
+			if (drive_room(where) >= room)
+				break;
+		}
+		if (i == DRIVES)
+		{
+			snprintf(notice, sizeof(notice), "it needs %d MB free on one drive", (int)(room >> 20));
+			return;
+		}
+	}
+	stopped = 0;
+	can_stop = 1;
+	error = recomp_unpack(list, install, where, draw_unpacking);
+	can_stop = stopped = 0;
+	if (error)
+	{
+		snprintf(notice, sizeof(notice), "%s", recomp_error(error));
+		return;
+	}
+	recomps_remember(list, recomps, installs, found, FOUND_FILE);
+	set_up();
+}
+
 static void choose(int action)
 {
 	recomp_install *install = &installs[chosen];
@@ -296,12 +437,8 @@ static void choose(int action)
 	{
 	case PLAY_CUSTOM: start(1); break;
 	case PLAY_RETAIL: start(0); break;
-	case SET_UP:
-		error = recomp_build(list, install, draw_progress);
-		recomp_check(list, install, draw_progress);
-		snprintf(notice, sizeof(notice), "%s", error ? recomp_error(error) : "done. have fun");
-		notice_color = error ? WARN : GOOD;
-		break;
+	case UNPACK: unpack(); break;
+	case SET_UP: set_up(); break;
 	case REMOVE:
 		error = !recomp_remove(list, install);
 		recomp_check(list, install, draw_progress);
@@ -321,7 +458,7 @@ static void press(int button)
 	case SDL_CONTROLLER_BUTTON_DPAD_UP: if (rows) row = (row + rows - 1) % rows; break;
 	case SDL_CONTROLLER_BUTTON_DPAD_DOWN: if (rows) row = (row + 1) % rows; break;
 	case SDL_CONTROLLER_BUTTON_BACK: running = 0; break;
-	case SDL_CONTROLLER_BUTTON_X: if (screen == GAMES) look(); break;
+	case SDL_CONTROLLER_BUTTON_X: if (screen == GAMES) look(found ? 1 : 2); break;
 	case SDL_CONTROLLER_BUTTON_B:
 		if (screen == GAME)
 		{
@@ -339,17 +476,29 @@ static void press(int button)
 }
 
 #ifdef TEST_GAME
-static void copy(const char *from, const char *to)
+/* one normal game, and one in an image of two parts */
+static void put_test_games(void)
 {
-	CopyFileA(from, to, FALSE);
-}
+	static const char *const files[][2] =
+	{
+		{ "testgame\\default.xbe", "Launcher Test Game\\default.xbe" },
+		{ "testgame\\data.txt", "Launcher Test Game\\data.txt" },
+		{ "packed\\default.xbe", "Launcher Test Packed\\default.xbe" },
+		{ "packed\\packed.1.cci", "Launcher Test Packed\\Launcher Test Packed (USA).1.cci" },
+		{ "packed\\packed.2.cci", "Launcher Test Packed\\Launcher Test Packed (USA).2.cci" }
+	};
+	char from[PATH_SIZE], to[PATH_SIZE];
+	int i;
 
-static void put_test_game(void)
-{
-	CreateDirectoryA("E:\\Games", NULL);
-	CreateDirectoryA("E:\\Games\\Launcher Test Game", NULL);
-	copy("D:\\testgame\\default.xbe", "E:\\Games\\Launcher Test Game\\default.xbe");
-	copy("D:\\testgame\\data.txt", "E:\\Games\\Launcher Test Game\\data.txt");
+	folder_make("E:\\Games");
+	folder_make("E:\\Games\\Launcher Test Game");
+	folder_make("E:\\Games\\Launcher Test Packed");
+	for (i = 0; i < 5; i++)
+	{
+		snprintf(from, sizeof(from), "D:\\games\\%s", files[i][0]);
+		snprintf(to, sizeof(to), "E:\\Games\\%s", files[i][1]);
+		CopyFileA(from, to, FALSE);
+	}
 }
 #endif
 
@@ -374,28 +523,18 @@ int main(void)
 			nxMountDrive(drives[i].letter, device);
 	}
 #ifdef TEST_GAME
-	put_test_game();
+	put_test_games();
 #endif
-	look();
+	look(0);
 	if (found == 1)
 		open_game(0);
 
 	while (running)
 	{
-		SDL_Event event;
+		int button;
 
-		while (SDL_PollEvent(&event))
-		{
-			if (event.type == SDL_CONTROLLERDEVICEADDED && !pad)
-				pad = SDL_GameControllerOpen(event.cdevice.which);
-			else if (event.type == SDL_CONTROLLERDEVICEREMOVED && pad)
-			{
-				SDL_GameControllerClose(pad);
-				pad = NULL;
-			}
-			else if (event.type == SDL_CONTROLLERBUTTONDOWN)
-				press(event.cbutton.button);
-		}
+		while (running && (button = next_button()) >= 0)
+			press(button);
 		if (screen == GAMES)
 			draw_games();
 		else

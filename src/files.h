@@ -18,12 +18,17 @@ enum { PATH_SIZE = 256 };
 
 typedef void *file;
 
+/* called now and then with how far it is, 0 to 100 or -1 for no idea, and what
+it is busy with. It says 1 to stop (finding and unpacking listen to that) */
+typedef int (*progress_call)(int percent, const char *what);
+
 /* 0 if it could not */
 file file_open(const char *path);
 file file_create(const char *path);
 /* exactly this many bytes, or 0 */
 int file_read(file handle, void *data, uint32_t length);
 int file_write(file handle, const void *data, uint32_t length);
+int file_seek(file handle, uint64_t at);
 uint32_t file_size(file handle);
 /* 0 if what was written may not be on the disk */
 int file_close(file handle);
@@ -32,9 +37,16 @@ int file_delete(const char *path);
 /* over whatever is there */
 int file_move(const char *from, const char *to);
 
-/* the folders inside a folder, one call each; 0 when there are no more.
-Start with *state = 0 and go on until it says 0, or call folder_stop */
-int folder_next(void **state, const char *path, char *name, int size);
+/* what is inside a folder, one call each: the folders, or with files = 1 the
+files. 0 when there are no more. Start with *state = 0 and go on until it says
+0, or call folder_stop */
+int folder_next(void **state, const char *path, int files, char *name, int size);
 void folder_stop(void **state);
+/* fine if it is there already */
+int folder_make(const char *path);
+/* only an empty one */
+int folder_remove(const char *path);
+/* free bytes on the drive that has this folder, 0 if there is no such drive */
+uint64_t drive_room(const char *path);
 
 #endif

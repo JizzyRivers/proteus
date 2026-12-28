@@ -1,0 +1,100 @@
+# SPDX-License-Identifier: BSD-2-Clause OR CC0-1.0
+"""Makes small xbox disc images for the tests: .iso, .cci, whole or in parts."""
+
+import ctypes
+import struct
+
+SECTOR = 2048
+
+
+def lz4(data):
+    """One lz4 block, from the system's library."""
+    library = ctypes.CDLL('liblz4.so.1')
+    out = ctypes.create_string_buffer(library.LZ4_compressBound(len(data)))
+    size = library.LZ4_compress_default(bytes(data), out, len(data), len(out))
+    return out.raw[:size]
+
+
+def iso(files, start=0):
+    """files: {'name': bytes, or a dict for a folder}. start: the sector the game begins at."""
+    sectors = {32: b'', 33: b''}
+    next_free = [40]
+
+    def put(data):
+        at = next_free[0]
+        for i in range(0, len(data), SECTOR):
+            sectors[at + i // SECTOR] = data[i:i + SECTOR]
+        next_free[0] += max(1, (len(data) + SECTOR - 1) // SECTOR)
+        return at
+
+    def folder(files):
+        if not files:
+            return put(b'\xff' * SECTOR), SECTOR
+        names = sorted(files, key=str.upper)
+        entries = {}
+        for name in names:
+            is_folder = isinstance(files[name], dict)
+            sector, size = folder(files[name]) if is_folder else (put(files[name]), len(files[name]))
+            entries[name] = (sector, size, 0x10 if is_folder else 0x80)
+        order = []                      # the middle one first, so it is a real tree
+
+        def add(low, high):
+            if low < high:
+                middle = (low + high) // 2
+                order.append(names[middle])
+                add(low, middle)
+                add(middle + 1, high)
+        add(0, len(names))
+        places, at = {}, 0
+        for name in order:              # an entry never crosses into another sector
+            length = (14 + len(name) + 3) // 4 * 4
+            if at // SECTOR != (at + length - 1) // SECTOR:
+                at = (at // SECTOR + 1) * SECTOR
+            places[name] = at
+            at += length
+        table = bytearray(b'\xff' * ((at + SECTOR - 1) // SECTOR * SECTOR))
+
+        def write(low, high):
+            if low >= high:
+                return 0
+            middle = (low + high) // 2
+            name = names[middle]
+            struct.pack_into('<HHIIBB', table, places[name], write(low, middle), write(middle + 1, high),
+                             *entries[name], len(name))
+            table[places[name] + 14:places[name] + 14 + len(name)] = name.encode()
+            return places[name] // 4
+        write(0, len(names))
+        return put(bytes(table)), len(table)
+
+    root, size = folder(files)
+    sectors[32] = (b'MICROSOFT*XBOX*MEDIA' + struct.pack('<II', root, size)).ljust(0x7EC, b'\0') \
+        + b'MICROSOFT*XBOX*MEDIA'
+    out = bytearray((start + next_free[0]) * SECTOR)
+    for at, data in sectors.items():
+        out[(start + at) * SECTOR:(start + at) * SECTOR + len(data)] = data
+    return bytes(out)
+
+
+def cci(data):
+    blocks, index, at = [], [], 32
+    for i in range(0, len(data), SECTOR):
+        sector = data[i:i + SECTOR]
+        small = lz4(sector)
+        if len(small) < SECTOR - 8:
+            pad = -(len(small) + 1) % 4
+            block = bytes([pad]) + small + bytes(pad)
+            index.append(at >> 2 | 0x80000000)
+        else:
+            block = sector
+            index.append(at >> 2)
+        blocks.append(block)
+        at += len(block)
+    index.append(at >> 2)
+    return b'CCIM' + struct.pack('<IQQIBBH', 32, len(data), at, SECTOR, 1, 2, 0) + b''.join(blocks) \
+        + struct.pack(f'<{len(index)}I', *index)
+
+
+def parts(data, *cuts):
+    """Cut at these sectors."""
+    ends = [0, *(cut * SECTOR for cut in cuts), len(data)]
+    return [data[a:b] for a, b in zip(ends, ends[1:])]

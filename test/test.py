@@ -13,7 +13,8 @@ import unittest
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-sys.path.insert(0, str(HERE.parent / 'tools'))
+sys.path[:0] = [str(HERE.parent / 'tools'), str(HERE)]
+import images  # noqa: E402
 import make_patch  # noqa: E402
 
 TITLE = 0x544C0001
@@ -46,7 +47,8 @@ class Launcher(unittest.TestCase):
         subprocess.run(['gcc', '-std=c99', '-D_DEFAULT_SOURCE', '-g', '-O1', '-Wall', '-Wextra', '-Werror',
                         '-Wno-format-truncation', '-fsanitize=address,undefined',
                         '-fno-sanitize-recover=all', '-o', cls.cli, HERE / 'cli.c', HERE / 'files_posix.c',
-                        HERE / '../src/recomp.c', HERE / '../src/sha256.c'], check=True)
+                        HERE / '../src/recomp.c', HERE / '../src/image.c',
+                        HERE / '../src/sha256.c'], check=True)
 
     @classmethod
     def tearDownClass(cls):
@@ -203,6 +205,172 @@ class Launcher(unittest.TestCase):
         patch = make_patch.make(self.game, self.custom)
         self.assertLess(len(patch), 70000 + 303 * 13 + 600)
         self.assertEqual(hashlib.sha256(make_patch.apply(patch, bytes(self.game))).digest(), patch[44:76])
+
+    # ---------- disc images
+
+    def pack(self, game=None, stub=TITLE, start=0, cuts=(), kind='cci', name='A Game (USA)', change=lambda data: data):
+        """Instead of the normal folder: an image, and the small xbe that starts it."""
+        rng = random.Random(6)
+        self.inside = {'default.xbe': bytes(game or self.game), 'empty.bin': b'', 'text.txt': b'hello ' * 5000,
+                       'noise.bin': rng.randbytes(200_001), 'nothing here': {},
+                       'levels': {f'level {i}.pak': rng.randbytes(i * 37) for i in range(150)},
+                       'deep': {'deeper': {'one.bin': b'1' * 2048, 'Two.bin': b'2' * 2049}}}
+        data = images.iso(self.inside, start)
+        pieces = images.parts(data, *cuts)
+        for old in self.folder.iterdir():
+            old.unlink()
+        for index, piece in enumerate(pieces):
+            number = f'.{index + 1}' if len(pieces) > 1 else ''
+            piece = images.cci(piece) if kind == 'cci' else piece
+            (self.folder / f'{name}{number}.{kind}').write_bytes(change(piece))
+        if stub is not None:
+            (self.folder / 'default.xbe').write_bytes(xbe(6000, 8, stub))
+
+    def tree(self, folder):
+        return {one.name: self.tree(one) if one.is_dir() else one.read_bytes() for one in folder.iterdir()}
+
+    def unpack(self, **env):
+        return self.run_cli('unpack', str(self.drive / 'Games'), **env)
+
+    def test_unpack_and_build(self):
+        ways = [dict(), dict(kind='iso'), dict(cuts=(41, 200)), dict(cuts=(33, 100), kind='iso'), dict(stub=None)]
+        for way in ways:
+            with self.subTest(**way):
+                self.pack(**way)
+                before = self.tree(self.folder)
+                out = self.drive / 'Games' / 'A Game Unpacked'
+                lines = self.unpack()
+                self.assertEqual(lines[1], f'packed|A Game|0|{self.folder}')
+                self.assertRegex(lines[2], f'unpack 0 retail {out} [0-9]+$')
+                self.assertGreater(int(lines[2].split()[-1]), sum(len(one) for one in self.inside.values()))
+                self.assertEqual(self.tree(out), self.inside)
+                self.assertEqual(self.tree(self.folder), before)
+                # now it is a normal game, and the image is not shown twice
+                self.assertEqual(self.run_cli('build')[1:], [f'retail|A Game|0|{out}', 'build 0 ready'])
+                self.assertEqual((out / 'online.xbe').read_bytes(), self.custom)
+                subprocess.run(['rm', '-r', out], check=True)
+
+    def test_a_copy_of_the_whole_disc(self):
+        self.pack(kind='iso', start=0x30600)
+        self.assertIn('unpack 0 retail', self.unpack()[2])
+        self.assertEqual(self.tree(self.drive / 'Games' / 'A Game Unpacked'), self.inside)
+
+    def test_an_image_is_only_built_after_unpacking(self):
+        self.pack()
+        before = self.tree(self.folder)
+        self.assertEqual(self.run_cli('build')[2], 'build 3 packed')
+        self.assertEqual(self.run_cli('remove')[2], 'remove 0 packed')
+        self.assertEqual(self.tree(self.folder), before)
+
+    def test_quick_goes_by_the_small_xbe(self):
+        self.pack(stub=0x12345678)
+        self.assertEqual(self.run_cli(), ['recomps 1 bad 0'])
+        self.assertEqual(self.run_cli(RECOMP_THOROUGH='1')[1:], [f'packed|A Game|0|{self.folder}'])
+        self.pack(stub=0)       # some of these do not say
+        self.assertEqual(self.run_cli()[1:], [f'packed|A Game|0|{self.folder}'])
+
+    def test_another_version_in_an_image(self):
+        self.pack(game=xbe(300_000, 77))
+        self.assertEqual(self.run_cli()[1:], [f'unknown|A Game|-1|{self.folder}'])
+        self.pack(game=xbe(300_000, 77, 0x12345678))
+        self.assertEqual(self.run_cli()[1:], [])
+
+    def test_a_full_drive_while_unpacking(self):
+        self.pack()
+        for full in ('0', '250000', '700000', '900000'):
+            before = self.tree(self.drive)
+            self.assertIn('unpack 2 packed', self.unpack(RECOMP_FULL=full)[2])
+            self.assertEqual(self.tree(self.drive), before)
+
+    def test_never_unpacks_over_a_game(self):
+        self.pack()
+        self.put_game(self.drive / 'Games' / 'A Game Unpacked', xbe(5000, 3, 0x11111111))
+        before = self.tree(self.drive)
+        self.assertIn('unpack 2 packed', self.unpack()[2])
+        self.assertEqual(self.tree(self.drive), before)
+
+    def test_a_missing_part(self):
+        self.pack(cuts=(100, 200))
+        (self.folder / 'A Game (USA).3.cci').unlink()
+        before = self.tree(self.drive)
+        for line in self.unpack()[2:]:
+            self.assertIn('unpack 5 packed', line)
+        self.assertEqual(self.tree(self.drive), before)
+
+    def test_broken_images(self):
+        rng = random.Random(12)
+
+        def flip(where):
+            def change(data):
+                data = bytearray(data)
+                for at in where(len(data)):
+                    data[at] ^= 1 << rng.randrange(8)
+                return bytes(data)
+            return change
+        changes = [lambda data: data[:-1], lambda data: data[:20], lambda data: data[:len(data) // 2]]
+        for _ in range(12):
+            changes.append(flip(lambda size: [rng.randrange(4, 32)]))
+            changes.append(flip(lambda size: [size - 1 - rng.randrange(3000)]))
+            changes.append(flip(lambda size: [rng.randrange(32, size) for _ in range(5)]))
+        for change in changes:
+            self.pack(change=change)
+            before = self.tree(self.drive)
+            for line in self.unpack()[2:]:
+                self.assertRegex(line, 'unpack [05] ')
+                if 'unpack 5' in line:
+                    self.assertEqual(self.tree(self.drive), before)
+            out = self.drive / 'Games' / 'A Game Unpacked'
+            if out.exists():
+                subprocess.run(['rm', '-r', out], check=True)
+
+    def test_broken_folder_tables(self):
+        """Loops, names that lead out of the folder, and random damage."""
+        self.pack(kind='iso')
+        path = self.folder / 'A Game (USA).iso'
+        good = path.read_bytes()
+        root, size = struct.unpack_from('<II', good, 32 * 2048 + 20)
+        at = root * 2048
+        broken = []
+        for name in (b'../../x', b'..', b'a\\b', b'c:d', b'x\0y'):
+            data = bytearray(good)
+            data[at + 13] = len(name)
+            data[at + 14:at + 14 + len(name)] = name
+            broken.append(data)
+        loop = bytearray(good)
+        struct.pack_into('<H', loop, at, struct.unpack_from('<H', good, at + 2)[0])
+        broken.append(loop)
+        rng = random.Random(13)
+        for _ in range(40):
+            data = bytearray(good)
+            data[at + rng.randrange(170)] = rng.randrange(256)
+            broken.append(data)
+        for data in broken:
+            path.write_bytes(data)
+            self.unpack()
+            self.assertEqual({one.name for one in self.root.iterdir()}, {'drive', 'recomps'})
+            self.assertEqual({one.name for one in self.drive.iterdir()}, {'Games'})
+            self.assertLessEqual({one.name for one in (self.drive / 'Games').iterdir()}, {'A Game', 'A Game Unpacked'})
+            out = self.drive / 'Games' / 'A Game Unpacked'
+            if out.exists():
+                subprocess.run(['rm', '-r', out], check=True)
+
+    # ---------- the list of what it found
+
+    def test_remembers_what_it_found(self):
+        where = {'RECOMP_LIST': str(self.root / 'found.txt')}
+        self.put_game(self.drive / 'second', self.game)
+        first = self.run_cli(**where)
+        self.assertEqual(len(first), 3)
+        again = self.run_cli(**where)
+        self.assertEqual([again[1], again[:1] + again[2:]], ['recalled', first])
+        (self.drive / 'second' / 'default.xbe').unlink()
+        self.assertEqual(self.run_cli(**where), ['recomps 1 bad 0', 'recalled', f'retail|A Game|0|{self.folder}'])
+        # another recomp: it has to look again
+        self.put_recomp([make_patch.make(xbe(5000, 3, 0x11111111), xbe(5000, 4))], 'other')
+        self.assertNotIn('recalled', self.run_cli(**where))
+        for broken in (b'', b'RCF1', b'x' * 20000, (self.root / 'found.txt').read_bytes() + b'no bar\n'):
+            (self.root / 'found.txt').write_bytes(broken)
+            self.assertNotIn('recalled', self.run_cli(**where))
 
 
 if __name__ == '__main__':

@@ -34,6 +34,14 @@ int file_write(file handle, const void *data, uint32_t length)
 	return WriteFile(handle, data, length, &done, NULL) && done == length;
 }
 
+int file_seek(file handle, uint64_t at)
+{
+	LARGE_INTEGER place;
+
+	place.QuadPart = at;
+	return SetFilePointerEx(handle, place, NULL, FILE_BEGIN);
+}
+
 uint32_t file_size(file handle)
 {
 	DWORD size = GetFileSize(handle, NULL);
@@ -67,7 +75,7 @@ int file_move(const char *from, const char *to)
 	return MoveFileA(from, to);
 }
 
-int folder_next(void **state, const char *path, char *name, int size)
+int folder_next(void **state, const char *path, int files, char *name, int size)
 {
 	WIN32_FIND_DATAA found;
 	char pattern[PATH_SIZE + 4];
@@ -88,7 +96,8 @@ int folder_next(void **state, const char *path, char *name, int size)
 		more = FindNextFileA(*state, &found);
 	for (; more; more = FindNextFileA(*state, &found))
 	{
-		if (found.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY && found.cFileName[0] != '.')
+		if (!(found.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) == !!files
+			&& found.cFileName[0] != '.')
 		{
 			snprintf(name, size, "%s", found.cFileName);
 			return 1;
@@ -103,4 +112,21 @@ void folder_stop(void **state)
 	if (*state)
 		FindClose(*state);
 	*state = 0;
+}
+
+int folder_make(const char *path)
+{
+	/* "G:" is always there */
+	return strlen(path) < 4 || CreateDirectoryA(path, NULL) || GetLastError() == ERROR_ALREADY_EXISTS;
+}
+
+int folder_remove(const char *path) { return RemoveDirectoryA(path); }
+
+uint64_t drive_room(const char *path)
+{
+	char root[4] = "E:\\";
+	ULARGE_INTEGER room;
+
+	root[0] = path[0];
+	return GetDiskFreeSpaceExA(root, &room, NULL, NULL) ? room.QuadPart : 0;
 }
