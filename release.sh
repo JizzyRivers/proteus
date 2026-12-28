@@ -41,9 +41,13 @@ for path, data in files.items():        # what the launcher would refuse
     if any(len(name) > 42 for name in path.split('/')):
         sys.exit(f'{path}: too long a name for the console')
 name = f'out/Proteus-{version}.zip'
+# (no folder around it: the store's xbox app puts it in one, by hand u make "Proteus")
 with zipfile.ZipFile(name, 'w', zipfile.ZIP_DEFLATED) as out:
+    folders = {'/'.join(path.split('/')[:i]) + '/' for path in files for i in range(1, path.count('/') + 1)}
+    for folder in sorted(folders):
+        out.writestr(folder, b'')
     for path, data in sorted(files.items()):
-        out.writestr(f'Proteus/{path}', data)
+        out.writestr(path, data)
         print(f'{len(data):>9,}  {path}')
 print(name)
 PY

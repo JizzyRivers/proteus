@@ -27,7 +27,7 @@ rips with a changed region, media flag or signature still work. if the xbe was m
 python3 test/test.py  the tests, needs linux n gcc
 ```
 
-`./release.sh` packs a zip w warthog in it, straight from [their release](https://github.com/ChupathingyCE/warthog-xbox/releases)
+`./release.sh` packs the store zip w warthog in it, straight from [their release](https://github.com/ChupathingyCE/warthog-xbox/releases)
 
 building needs docker (or ur own [nxdk](https://github.com/XboxDev/nxdk), then just `make`)
 
