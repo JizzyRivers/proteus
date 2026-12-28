@@ -20,6 +20,7 @@ typedef struct
 	uint32_t title, game_size, result_size, masks, edits;
 	uint8_t game_hash[32], result_hash[32];
 	uint32_t mask[RECOMP_MASKS][2];		/* offset, length */
+	int whole;		/* no patch but a complete xbe that is put next to the game, any version of it */
 	char path[PATH_SIZE];
 } recomp_patch;
 

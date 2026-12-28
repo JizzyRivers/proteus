@@ -178,6 +178,40 @@ static int load_patch(recomp_patch *patch, const char *path)
 	return good;
 }
 
+/* hexadecimal, exactly so many digits */
+static int read_hex(const char *text, uint8_t *to, int bytes)
+{
+	static const char digits[] = "0123456789abcdef";
+	const char *digit;
+	int i;
+
+	for (i = 0; i < bytes * 2; i++)
+	{
+		if (!text[i] || !(digit = strchr(digits, text[i] >= 'A' ? text[i] | 32 : text[i])))
+			return 0;
+		to[i / 2] = (uint8_t)(to[i / 2] << 4 | (digit - digits));
+	}
+	return !text[i];
+}
+
+/* a complete xbe: only its size is looked at here, its hash when it is used */
+static int load_whole(recomp_patch *patch, const char *path, const char *title, const char *hash)
+{
+	uint8_t number_of[4];
+	file from;
+
+	memset(patch, 0, sizeof(*patch));
+	if (!read_hex(title, number_of, 4) || !read_hex(hash, patch->result_hash, 32)
+		|| !(from = file_open(path)))
+		return 0;
+	patch->whole = 1;
+	patch->title = (uint32_t)number_of[0] << 24 | number_of[1] << 16 | number_of[2] << 8 | number_of[3];
+	patch->result_size = file_size(from);
+	strcpy(patch->path, path);
+	file_close(from);
+	return patch->title && patch->result_size && patch->result_size <= LONGEST;
+}
+
 /* a plain name for a file next to the game's own, that is not the game's own */
 static int good_name(const char *name)
 {
@@ -201,7 +235,7 @@ static void copy_value(char *to, int size, const char *from)
 static int load_recomp(recomp *into, const char *folder)
 {
 	static char ini[INI_SIZE];
-	char path[PATH_SIZE], *line, *next, *value, *end;
+	char path[PATH_SIZE], xbe[PATH_SIZE] = "", title[12] = "", hash[68] = "", *line, *next, *value, *end;
 	uint32_t size;
 	file from;
 	int good;
@@ -243,6 +277,15 @@ static int load_recomp(recomp *into, const char *folder)
 			copy_value(into->version, sizeof(into->version), value);
 		else if (same_word(line, "file") && good_name(value))
 			copy_value(into->file, sizeof(into->file), value);
+		else if (same_word(line, "title"))
+			copy_value(title, sizeof(title), value);
+		else if (same_word(line, "sha256"))
+			copy_value(hash, sizeof(hash), value);
+		else if (same_word(line, "xbe"))
+		{
+			if (strpbrk(value, "/\\:") || !join(xbe, folder, value))
+				return 0;
+		}
 		else if (same_word(line, "patch"))
 		{
 			if (into->patches == RECOMP_PATCHES || strpbrk(value, "/\\:")
@@ -250,6 +293,12 @@ static int load_recomp(recomp *into, const char *folder)
 				return 0;
 			into->patches++;
 		}
+	}
+	if (xbe[0])
+	{
+		if (into->patches || !load_whole(&into->patch[0], xbe, title, hash))
+			return 0;
+		into->patches = 1;
 	}
 	return into->name[0] && into->play[0] && into->file[0] && into->patches;
 }
@@ -302,9 +351,9 @@ static int check(const recomp *list, recomp_install *install, source *game, prog
 	install->patch = -1;
 	for (i = 0; i < mine->patches; i++)
 	{
-		if (mine->patch[i].game_size == game->size
+		if (mine->patch[i].whole || (mine->patch[i].game_size == game->size
 			&& hash_source(game, &mine->patch[i], digest, progress, "CHECKING YOUR GAME")
-			&& !memcmp(digest, mine->patch[i].game_hash, 32))
+			&& !memcmp(digest, mine->patch[i].game_hash, 32)))
 		{
 			install->patch = i;
 			break;
@@ -702,6 +751,32 @@ static int write_result(const recomp_patch *patch, file game, file result, progr
 	return memcmp(digest, patch->result_hash, 32) ? RECOMP_BAD_PATCH : RECOMP_OK;
 }
 
+static int copy_whole(const recomp_patch *patch, file result, progress_call progress)
+{
+	uint8_t digest[32];
+	uint32_t at, length;
+	sha256 hash;
+	file from = file_open(patch->path);
+	int error = from && file_size(from) == patch->result_size ? RECOMP_OK : RECOMP_BAD_PATCH;
+
+	sha256_begin(&hash);
+	for (at = 0; !error && at < patch->result_size; at += length)
+	{
+		length = patch->result_size - at < CHUNK ? patch->result_size - at : CHUNK;
+		if (!file_read(from, chunk, length))
+			error = RECOMP_BAD_PATCH;
+		else if (!file_write(result, chunk, length))
+			error = RECOMP_CANT_WRITE;
+		sha256_add(&hash, chunk, length);
+		if (progress)
+			progress((int)((uint64_t)at * 100 / patch->result_size), "COPYING THE CUSTOM VERSION");
+	}
+	if (from)
+		file_close(from);
+	sha256_end(&hash, digest);
+	return error ? error : memcmp(digest, patch->result_hash, 32) ? RECOMP_BAD_PATCH : RECOMP_OK;
+}
+
 int recomp_build(const recomp *list, const recomp_install *install, progress_call progress)
 {
 	const recomp_patch *patch;
@@ -719,7 +794,7 @@ int recomp_build(const recomp *list, const recomp_install *install, progress_cal
 		return RECOMP_CANT_WRITE;
 	if (!(game = file_open(game_path)))
 		return RECOMP_CANT_READ;
-	if (file_size(game) != patch->game_size)
+	if (!patch->whole && file_size(game) != patch->game_size)
 	{
 		file_close(game);
 		return RECOMP_WRONG_GAME;
@@ -729,7 +804,8 @@ int recomp_build(const recomp *list, const recomp_install *install, progress_cal
 		file_close(game);
 		return RECOMP_CANT_WRITE;
 	}
-	error = write_result(patch, game, result, progress);
+	error = patch->whole ? copy_whole(patch, result, progress)
+		: write_result(patch, game, result, progress);
 	file_close(game);
 	if (!file_close(result) && !error)
 		error = RECOMP_CANT_WRITE;
@@ -762,6 +838,6 @@ const char *recomp_error(int error)
 	case RECOMP_WRONG_GAME: return "this is not the version of the game it needs";
 	case RECOMP_BAD_IMAGE: return "the game's image is damaged or a part is missing";
 	case RECOMP_STOPPED: return "stopped, and cleaned up";
-	default: return "the patch is broken. install the launcher again";
+	default: return "the custom version is broken. install the launcher again";
 	}
 }

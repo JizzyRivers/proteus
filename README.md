@@ -1,10 +1,10 @@
-# xbox-recomp-launcher
+# proteus
 
-one app for ur og xbox that plays recomps n custom versions of games u already own. it finds ur own copy on the hard drive, builds the custom version right next to it, n lets u start either one
+same game, different shape. one app for ur og xbox that plays recomps n custom versions of games u already own. it finds ur own copy on the hard drive, builds the custom version right next to it, n lets u start either one
 
 no game files in here n none get downloaded. u need ur own copy of the game, ripped to the hard drive
 
-**heads up: brand new.** 0.1 works in xemu with a real game. unpacking images is new in 0.2. nothing has been on a real xbox yet
+**heads up: brand new.** 0.1 works in xemu with a real game. unpacking images n playing from there works in xemu too. nothing has been on a real xbox yet
 
 ## how it works
 
@@ -22,8 +22,8 @@ rips with a changed region, media flag or signature still work. if the xbe was m
 ## try it
 
 ```
-./build.sh            out/launcher, copy that folder to E:\Apps
-./build.sh test       out/RecompLauncherTest.iso, has two fake games in it, good for xemu
+./build.sh            out/launcher, copy that folder to E:\Apps n call it Proteus
+./build.sh test       out/ProteusTest.iso, has two fake games in it, good for xemu
 python3 test/test.py  the tests, needs linux n gcc
 ```
 

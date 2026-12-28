@@ -18,7 +18,7 @@ test/testgame on E:, so all of it can be tried without a real game. */
 #include <string.h>
 #include <windows.h>
 
-#define VERSION "0.2"
+#define VERSION "0.3"
 
 enum
 {
@@ -94,7 +94,7 @@ static int text(int x, int y, int color, int size, const char *string)
 
 static void heading(void)
 {
-	text(LEFT, 36, TITLE, BIG, "RECOMP LAUNCHER");
+	text(LEFT, 36, TITLE, BIG, "PROTEUS");
 	text(RIGHT - (int)strlen(VERSION) * 9, 44, DIM, SMALL, VERSION);
 	pb_fill(LEFT, 66, RIGHT - LEFT, 2, LINE);
 }
@@ -139,8 +139,9 @@ static int draw_progress(int percent, const char *what)
 	DWORD now = GetTickCount();
 	char line[64];
 
+	/* (asked every time: a quick press is gone by the next drawing) */
 	if (now - drawn < 100)
-		return stopped;
+		return wants_to_stop();
 	drawn = now;
 	begin_frame();
 	heading();
@@ -158,7 +159,7 @@ static int draw_progress(int percent, const char *what)
 			pb_fill(LEFT, 240, (RIGHT - LEFT) * percent / 100, 14, SELECTED);
 	}
 	if (can_stop)
-		prompts("B  stop");
+		prompts("hold B  stop");
 	end_frame();
 	return wants_to_stop();
 }
@@ -170,7 +171,7 @@ static int draw_unpacking(int percent, const char *what)
 	char line[64];
 
 	if (now - drawn < 200)
-		return stopped;
+		return wants_to_stop();
 	drawn = now;
 	begin_frame();
 	heading();
@@ -182,7 +183,7 @@ static int draw_unpacking(int percent, const char *what)
 	snprintf(line, sizeof(line), "%.58s", what);
 	text(LEFT, 266, DIM, SMALL, line);
 	text(LEFT, 300, DIM, SMALL, "this takes some minutes, but only once");
-	prompts("B  stop");
+	prompts("hold B  stop");
 	end_frame();
 	return wants_to_stop();
 }

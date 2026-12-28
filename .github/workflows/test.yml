@@ -23,4 +23,4 @@ jobs:
           name: launcher
           path: |
             out/launcher
-            out/RecompLauncherTest.iso
+            out/ProteusTest.iso

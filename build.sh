@@ -2,7 +2,7 @@
 # Builds in nxdk's docker image, on a copy.
 #   ./build.sh        out/launcher/: goes in a folder on the console's hard
 # drive, with whatever is in recomps/
-#   ./build.sh test   out/RecompLauncherTest.iso: the launcher with two
+#   ./build.sh test   out/ProteusTest.iso: the launcher with two
 # made-up games that it puts on E: itself. For xemu, or a console, with no real game
 set -e
 cd "$(dirname "$0")"
@@ -29,8 +29,8 @@ if [ "$1" = test ]; then
   nxdk '
     mkdir -p bin && cp -r /out/test/games /out/test/recomps bin
     make -j4 CFLAGS="-O2 -Wall -DTEST_GAME"
-    cp RecompLauncher.iso /out/RecompLauncherTest.iso'
-  ls -l out/RecompLauncherTest.iso
+    cp Proteus.iso /out/ProteusTest.iso'
+  ls -l out/ProteusTest.iso
 else
   nxdk '
     make -j4

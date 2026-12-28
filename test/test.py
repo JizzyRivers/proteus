@@ -206,6 +206,50 @@ class Launcher(unittest.TestCase):
         self.assertLess(len(patch), 70000 + 303 * 13 + 600)
         self.assertEqual(hashlib.sha256(make_patch.apply(patch, bytes(self.game))).digest(), patch[44:76])
 
+    # ---------- complete xbes, for recomps that only need the game's files
+
+    def put_whole(self, data, digest=None, **changes):
+        self.put_recomp([], xbe='whole.xbe', title=f'{TITLE:08X}', file='recomp.xbe',
+                        sha256=digest or hashlib.sha256(data).hexdigest(), **changes)
+        (self.recomps / 'test' / 'whole.xbe').write_bytes(data)
+
+    def test_a_complete_xbe_goes_with_any_version(self):
+        whole = bytes(xbe(200_000, 21, 0x11111111))
+        self.put_whole(whole)
+        self.put_game(self.folder, xbe(123_456, 22))
+        self.assertEqual(self.run_cli('build')[1:], [f'retail|A Game|0|{self.folder}', 'build 0 ready'])
+        self.assertEqual((self.folder / 'recomp.xbe').read_bytes(), whole)
+        newer = bytes(xbe(210_000, 23, 0x11111111))
+        self.put_whole(newer)
+        self.assertEqual(self.run_cli('build')[1:], [f'old|A Game|0|{self.folder}', 'build 0 ready'])
+        self.assertEqual((self.folder / 'recomp.xbe').read_bytes(), newer)
+        self.assertEqual(self.run_cli('remove')[2], 'remove 1 retail')
+        self.assertEqual(self.files(), ['default.xbe'])
+
+    def test_a_complete_xbe_and_a_packed_game(self):
+        self.put_whole(b'recomp' * 50000)
+        self.pack()
+        self.assertIn('unpack 0 retail', self.unpack()[2])
+        self.assertIn('build 0 ready', self.run_cli('build'))
+
+    def test_a_bad_complete_xbe(self):
+        whole = bytes(xbe(200_000, 21))
+        self.put_whole(whole, hashlib.sha256(b'other').hexdigest())
+        self.assertEqual(self.run_cli('build')[2], 'build 4 retail')
+        self.put_whole(whole)
+        self.assertEqual(self.run_cli('build', RECOMP_FULL='100000')[2], 'build 2 retail')
+        self.assertEqual(self.files(), ['default.xbe'])
+        for digest in ('12', 'g' * 64, '0' * 65):
+            self.put_whole(whole, digest)
+            self.assertEqual(self.run_cli(), ['recomps 0 bad 1'])
+        self.put_whole(b'')
+        self.assertEqual(self.run_cli(), ['recomps 0 bad 1'])
+        self.put_whole(whole)
+        (self.recomps / 'test' / 'whole.xbe').unlink()
+        self.assertEqual(self.run_cli(), ['recomps 0 bad 1'])
+        self.put_recomp([make_patch.make(self.game, self.custom)], xbe='whole.xbe', title=f'{TITLE:08X}', sha256='0' * 64)
+        self.assertEqual(self.run_cli(), ['recomps 0 bad 1'])
+
     # ---------- disc images
 
     def pack(self, game=None, stub=TITLE, start=0, cuts=(), kind='cci', name='A Game (USA)', change=lambda data: data):

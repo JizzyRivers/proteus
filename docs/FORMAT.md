@@ -28,6 +28,18 @@ patch = eu.rcp
 
 `;` or `#` starts a comment. if any patch in the folder is broken the whole recomp is left out
 
+## a complete xbe instead of a patch
+
+for recomps that are their own xbe n only need the games files (maps, sounds). no `patch` lines, these instead:
+
+```
+xbe = myrecomp.xbe
+title = 4D530004
+sha256 = <sha-256 of myrecomp.xbe>
+```
+
+`title` is the title id of the retail game, any region or version of it counts. it gets copied into the game folder as `file`. only for xbes ur allowed to share, n put the licence n a link to the source in the folder too if it needs that
+
 ## what ur xbe has to do
 
 - find its files on `D:`. thats the game folder, same as retail
