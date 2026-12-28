@@ -435,6 +435,7 @@ static int by_name(const void *one, const void *two)
 
 void patches_sort(patch_game *games, int found)
 {
+	char name[PATCH_NAME];
 	int i, j;
 
 	/* an update is called what its game is called */
@@ -442,7 +443,8 @@ void patches_sort(patch_game *games, int found)
 		for (j = 0; games[i].update && j < found; j++)
 			if (!games[j].update && games[j].title == games[i].title)
 			{
-				snprintf(games[i].name, sizeof(games[i].name), "%.38s update", games[j].name);
+				strcpy(name, games[j].name);
+				snprintf(games[i].name, sizeof(games[i].name), "%.38s update", name);
 				break;
 			}
 	qsort(games, found, sizeof(*games), by_name);
@@ -1396,6 +1398,7 @@ int patches_open(const patch_game *game, patch_sheet *sheet, progress_call progr
 	for (j = sheet->rows - 1; j > 0; j--)
 	{
 		int like = 0, mine = 0, length = (int)strlen(sheet->row[j].label);
+		char author[PATCH_AUTHOR];
 
 		for (i = 0; i < j && sheet->row[j].parent < 0; i++)
 			if (sheet->row[i].parent < 0 && !strcmp(sheet->row[i].label, sheet->row[j].label))
@@ -1403,8 +1406,9 @@ int patches_open(const patch_game *game, patch_sheet *sheet, progress_call progr
 				like++;
 				mine += !strcmp(sheet->row[i].author, sheet->row[j].author);
 			}
+		strcpy(author, sheet->row[j].author);
 		if (like && !mine)
-			snprintf(sheet->row[j].label + length, sizeof(sheet->row[j].label) - length, ", %s", sheet->row[j].author);
+			snprintf(sheet->row[j].label + length, sizeof(sheet->row[j].label) - length, ", %s", author);
 		else if (like)
 			snprintf(sheet->row[j].label + length, sizeof(sheet->row[j].label) - length, " %d", like + 1);
 	}
