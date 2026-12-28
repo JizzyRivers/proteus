@@ -597,6 +597,7 @@ static void read_notes(patch *to, const char *from, int length)
 		if (one != ' ' || (size && plain[size - 1] != ' '))
 			plain[size++] = one;
 	}
+	plain[size] = 0;
 	copy(to->about, sizeof(to->about), plain, size);
 	for (i = 0; i < size; i++)
 		if (plain[i] != '"')
