@@ -4,7 +4,14 @@ same game, different shape. one app for ur og xbox that plays recomps n custom v
 
 no game files in here n none get downloaded. u need ur own copy of the game, ripped to the hard drive
 
-**heads up: brand new.** 0.1 works in xemu with a real game. unpacking images n playing from there works in xemu too. nothing has been on a real xbox yet
+**heads up: brand new.** timesplitters co-op set up n played from it on a real xbox. unpacking `.cci` / `.iso` n warthog only ran in xemu so far
+
+## games in it
+
+| game | what u get | ur copy |
+|---|---|---|
+| timesplitters future perfect | [online story co-op](https://github.com/JizzyRivers/TSFP-Online) | US |
+| halo: combat evolved | [warthog](https://github.com/ChupathingyCE/warthog-xbox), by the chupathingyce team | US or PAL |
 
 ## how it works
 
@@ -27,7 +34,7 @@ rips with a changed region, media flag or signature still work. if the xbe was m
 python3 test/test.py  the tests, needs linux n gcc
 ```
 
-`./release.sh` packs the store zip w warthog in it, straight from [their release](https://github.com/ChupathingyCE/warthog-xbox/releases)
+`./release.sh` packs the zip w both games in it, straight from their own releases
 
 building needs docker (or ur own [nxdk](https://github.com/XboxDev/nxdk), then just `make`)
 
