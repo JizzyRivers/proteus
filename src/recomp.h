@@ -25,6 +25,7 @@ typedef struct
 	int whole;		/* no patch but a complete xbe that is put next to the game, any version of it */
 	const uint8_t *data;	/* the complete xbe is here, not in a file (patches.h) */
 	const char *files;	/* a folder with more that goes in the image with it, or 0 */
+	const char *over;	/* and one with files that go before those: image_grow */
 	char path[PATH_SIZE];
 } recomp_patch;
 
@@ -124,11 +125,15 @@ int recomp_remove(const recomp *list, const recomp_install *install);
 small one that starts the image, and that starts the one that is in use */
 void recomp_xbe_path(const recomp *list, const recomp_install *install, int custom, char *path);
 
+/* when the power went out halfway recomp_use: the player's own default.xbe gets its name back */
+void recomp_mend(const char *folder);
+
 /* title id of the default.xbe in a folder, or inside an image. 0: no idea */
 uint32_t recomp_title(const char *folder, const char *image_file);
 
-/* the player's own xbe in memory, with room for more behind it. Free *data */
-int recomp_own(const recomp_install *install, uint32_t more, uint8_t **data, uint32_t *size,
+/* the player's own xbe in memory, with room for more behind it. Free *data. name:
+0 for default.xbe, or another file next to it, in an image the one the game came with */
+int recomp_own(const recomp_install *install, const char *name, uint32_t more, uint8_t **data, uint32_t *size,
 	uint32_t *room, progress_call progress);
 
 const char *recomp_error(int error);

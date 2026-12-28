@@ -15,7 +15,7 @@ game's folder or image, and the player's own one stays what it is. */
 
 enum
 {
-	PATCH_FILES = 1200, PATCH_GAMES = 1024, PATCH_ROWS = 48,
+	PATCH_FILES = 1200, PATCH_GAMES = 1024, PATCH_ROWS = 48, PATCH_XBES = 12,
 	PATCH_NAME = 48, PATCH_AUTHOR = 28, PATCH_ABOUT = 100, PATCH_LINK = 400
 };
 
@@ -40,8 +40,23 @@ typedef struct
 	char link[PATCH_LINK];	/* a file it needs that can be fetched, "" if there is none */
 } patch_row;
 
+/* Some games have more xbes than default.xbe, and there are patches for those too.
+In a normal folder the player's own bond.xbe is called bond-original.xbe while the
+patched one is there; in an image it stays where it is */
 typedef struct
 {
+	char name[44];
+	uint32_t crc;		/* of the player's own one */
+	uint32_t made;		/* of the patched one, 0 if there is none */
+	int there;			/* the game has it */
+	int put;			/* the patched one is there under its name */
+} patch_xbe;
+
+typedef struct
+{
+	patch_xbe xbe[PATCH_XBES];	/* the ones the patches are for, default.xbe first */
+	int xbes;
+	int plain;				/* its note says that default.xbe is not patched, only others */
 	patch_row row[PATCH_ROWS];
 	int rows, fit;			/* the ones that fit come first */
 	int other, unsure;		/* left out: for another version or another xbe of the game; no way to tell */

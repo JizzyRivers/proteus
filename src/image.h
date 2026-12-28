@@ -69,10 +69,11 @@ int image_fits(image *disc, uint32_t length);
 /* begin, then image_put until all of the xbe is there, then finish. After that
 it is there but not in use; close it and open it again to see it.
 files: a folder on the drive, or 0. All that is in there goes in with the xbe, in
-the same folders, over or next to what the game has */
-int image_grow(image *disc, const char *name, uint32_t length, const char *files);
+the same folders, over or next to what the game has. over: the same with files for
+the main folder only, 0 or it has at least one. They go before those in files */
+int image_grow(image *disc, const char *name, uint32_t length, const char *files, const char *over);
 /* after opening it again: are all of those files in there, as they are in the folder? */
-int image_has(image *disc, const char *files);
+int image_has(image *disc, const char *files, const char *over);
 int image_put(image *disc, const void *data, uint32_t length);
 int image_finish(image *disc);
 int image_switch(image *disc, int custom);

@@ -613,7 +613,7 @@ class Launcher(unittest.TestCase):
         self.assertIn('rows 1 other 4 unsure 1', lines[2])
         self.assertEqual(lines[3:], [f'urs is {crc:08X}, v3, PAL', 'no 720p|for 12345678, NTSC', 'no Misc|for 12345678 +1 more, NTSC',
                                      'no old|for another version, v2, NTSC', 'no blind|no way to check it, NTSC',
-                                     'no z|for pd1.xbe, another file of it', '[ ] good|somebody|a note'])
+                                     'no z|for PD1.xbe, urs does not have that', '[ ] good|somebody|a note'])
 
     def test_title_updates(self):
         self.patched = bytearray(self.game)
@@ -690,6 +690,136 @@ class Launcher(unittest.TestCase):
             self.assertIn(images.files_of(self.images())['default.xbe'], (bytes(self.game), bytes(self.patched)))
             self.patches('0', '00')
             self.assertEqual(self.images(), before)
+
+    def second(self, crc=None, notes='Apply this patch to "Bond.xbe", not "default.xbe".'):
+        """a game with two more xbes, and patches for them written the ways people do"""
+        self.bond, self.driving = xbe(150_000, 21), xbe(120_000, 22)
+        self.other = {'bond.xbe': bytes(self.bond), 'Driving.xbe': bytes(self.driving)}
+        self.patched = bytearray(self.game)
+        both = [('Default.xbe - fix', *self.swap(5000, 12))]
+        self.new_bond, self.new_driving = bytearray(self.bond), bytearray(self.driving)
+        self.new_driving[7000:7012] = b'driving here'
+        both.append(('[Apply only to "driving.xbe"] fix [-]', self.driving[7000:7012].hex(), b'driving here'.hex()))
+        self.new_bond[30000:30004] = b'fast'
+        only = [('60 fps', '0x7530:' + b'fast'.hex())]
+        self.put_patches(self.jmp(only, crc or zlib.crc32(self.bond), kind='Misc', notes=notes), self.jmp(both, kind='480i Fix'))
+        # rows: 0 480i Fix, 1 60 fps
+
+    def test_more_than_one_xbe(self):
+        self.second()
+        self.write_tree(self.folder, self.other)
+        before = self.tree(self.folder)
+        lines = self.patches('0')
+        self.assertIn('rows 2 other 0 unsure 0 state 1 on 0 changed 0', lines[2])
+        self.assertEqual(lines[3:], ['[ ] 480i Fix|somebody|goes in default.xbe + driving.xbe', '[ ] 60 fps|somebody|goes in Bond.xbe'])
+        self.assertIn('after 0', self.patches('0', '11')[5])
+        want = {'default.xbe': bytes(self.patched), 'default-original.xbe': bytes(self.game), 'bond.xbe': bytes(self.new_bond),
+                'bond-original.xbe': bytes(self.bond), 'driving.xbe': bytes(self.new_driving), 'driving-original.xbe': bytes(self.driving)}
+
+        def xbes():
+            return {name.lower(): data for name, data in self.tree(self.folder).items() if name.lower().endswith('.xbe') or isinstance(data, dict)}
+
+        self.assertEqual(xbes(), want)
+        self.assertIn('changed 0', self.patches('0')[2])
+        # only the other one: default.xbe is the player's own again
+        self.assertIn('after 0', self.patches('0', '01')[5])
+        self.assertEqual(xbes(), {'default.xbe': bytes(self.game), 'bond.xbe': bytes(self.new_bond), 'bond-original.xbe': bytes(self.bond),
+                                  'driving.xbe': bytes(self.driving)})
+        lines = self.patches('0')
+        self.assertIn('state 1 on 0 changed 0', lines[2])
+        self.assertEqual([line[:3] for line in lines[3:]], ['[ ]', '[x]'])
+        self.assertTrue(self.patches()[1].split('|')[2] == '1')
+        # somebody puts another one over it: that is theirs, and nothing of it gets lost
+        (self.folder / 'bond.xbe').write_bytes(b'XBEH' + bytes(5000))
+        self.assertIn('rows 1 other 1', self.patches('0')[2])
+        (self.folder / 'bond.xbe').write_bytes(self.new_bond)
+        self.assertIn('after 0', self.patches('0', '00')[5])
+        self.assertEqual({name.lower(): data for name, data in self.tree(self.folder).items()}, {name.lower(): data for name, data in before.items()})
+
+    def test_more_than_one_xbe_in_an_image(self):
+        for way in (dict(), dict(kind='iso'), dict(cuts=(41, 200))):
+            with self.subTest(**way):
+                shutil.rmtree(self.folder / 'proteus-files', ignore_errors=True)
+                self.second()
+                self.pack(**way)
+                self.inside.update(self.other)
+                data = images.iso(self.inside, 0)
+                for old in self.images_paths():
+                    old.unlink()
+                pieces = images.parts(data, *way.get('cuts', ()))
+                kind = way.get('kind', 'cci')
+                for index, piece in enumerate(pieces):
+                    number = f'.{index + 1}' if len(pieces) > 1 else ''
+                    (self.folder / f'A Game (USA){number}.{kind}').write_bytes(images.cci(piece) if kind == 'cci' else piece)
+                before = self.tree(self.folder)
+                # (a file of the player's with the same name: the patched one goes first)
+                self.write_tree(self.folder / 'proteus-files', {'bond.xbe': b'?', 'more.ini': b'x'})
+                for rows, new in (('11', {'default.xbe': self.patched, 'bond.xbe': self.new_bond, 'Driving.xbe': self.new_driving}),
+                                  ('01', {'default.xbe': self.game, 'bond.xbe': self.new_bond, 'Driving.xbe': self.driving})):
+                    self.assertIn('after 0', self.patches('0', rows)[5])
+                    want = self.merged(self.inside, {'more.ini': b'x', **{name: bytes(one) for name, one in new.items()}})
+                    self.assertEqual(images.files_of(self.images(), 0), want)
+                    lines = self.patches('0')
+                    self.assertIn('on 1 changed 0', lines[2])
+                    self.assertEqual([line[1] for line in lines[3:]], [' x'[int(one)] for one in rows])
+                self.patches('0', '00')
+                shutil.rmtree(self.folder / 'proteus-files')
+                self.assertEqual(self.tree(self.folder), before)
+
+    def test_some_of_it_is_there_already(self):
+        self.patched = bytearray(self.game)
+        (a, a_new), (b, b_new) = self.swap(5000, 12), self.swap(70000, 9, 2)
+        self.put_patches(self.jmp([('one', a, a_new), ('two', b, b_new)]))
+        self.game[5000:5012] = bytes.fromhex(a_new)
+        self.put_game(self.folder, self.game)
+        self.assertEqual(self.patches('0')[3], '[ ] 720p|somebody|a note')
+        self.assertIn('after 0', self.patches('0', '1')[4])
+        self.assertEqual(self.content('default.xbe'), self.patched)
+        self.patches('0', '0')
+        self.put_game(self.folder, self.patched)                # all of it: nothing to do
+        self.assertIn('rows 0 other 1', self.patches('0')[2])
+
+    def images_paths(self):
+        return [one for one in sorted(self.folder.iterdir()) if one.suffix in ('.cci', '.iso')]
+
+    def test_another_xbe_that_does_not_fit(self):
+        self.second()
+        lines = self.patches('0', PATCHES_OUT='1')              # the game has only default.xbe
+        self.assertIn('rows 0 other 2', lines[2])
+        self.assertIn('no Misc|for Bond.xbe, urs does not have that', lines)
+        self.write_tree(self.folder, self.other)
+        self.second(crc=zlib.crc32(self.game))                  # some have the code of the disc's default.xbe
+        self.assertIn('rows 2 other 0', self.patches('0')[2])
+        self.second(crc=0x12345678)
+        lines = self.patches('0', PATCHES_OUT='1')
+        self.assertIn(f'no Misc|for Bond.xbe 12345678. thats {zlib.crc32(self.bond):08X} here', lines)
+        for notes, says in (('the output file should be named "bond.xbe"', 'makes one more xbe, cant do that'),
+                            ('do not patch default.xbe', 'for another xbe, does not say which')):
+            self.second(notes=notes)
+            self.assertIn('no Misc|' + says, self.patches('0', PATCHES_OUT='1'))
+
+    def test_power_cut_with_more_xbes(self):
+        self.second()
+        self.write_tree(self.folder, self.other)
+        before = {name.lower(): data for name, data in self.tree(self.folder).items()}
+
+        def check(env, first):
+            if first:
+                self.patches('0', first)
+            self.patches('0', '11', **env)
+            # whatever was left: every one is there, or its own one is, and all off brings all of it back
+            now = {name.lower(): data for name, data in self.tree(self.folder).items()}
+            for name, own in (('bond', self.bond), ('driving', self.driving)):
+                self.assertIn(bytes(own), (now.get(name + '.xbe'), now.get(name + '-original.xbe')), env)
+            self.patches('0', '00')
+            self.patches('0', '00')
+            self.assertEqual({name.lower(): data for name, data in self.tree(self.folder).items()}, before, env)
+
+        for first in ('', '01', '11'):
+            for cut in range(1, 12):
+                check({'RECOMP_CUT': str(cut)}, first)
+        for full in ('1000', '100000', '250000', '350000', '500000', '570000'):
+            check({'RECOMP_FULL': full}, '')
 
     def extras(self, path, name, which, *way, image='-'):
         done = subprocess.run([self.cli, 'extras', path, name, self.folder, image, str(which), *way], capture_output=True, text=True)

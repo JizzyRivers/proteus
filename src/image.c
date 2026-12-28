@@ -672,7 +672,15 @@ typedef struct
 	extra *all;
 	int count, room;
 	uint32_t next;		/* the next free sector */
+	const char *over;	/* a folder with files that go before all others in the main folder, or 0 */
 } extras;
+
+static int is_in(const char *folder, const char *name)
+{
+	char path[PATH_SIZE];
+
+	return folder && snprintf(path, PATH_SIZE, "%s%s%s", folder, SLASH, name) < PATH_SIZE && file_exists(path);
+}
 
 static void extras_free(extras *of)
 {
@@ -789,13 +797,14 @@ static uint8_t *merge(image *disc, uint32_t sector, uint32_t size, const char *p
 	entry one;
 	void *state = 0;
 	file from;
-	int files, good = 0, more;
+	const char *base;
+	int files, pass, good = 0, more;
 
 	memset(&in, 0, sizeof(in));
 	if (name && inside && depth < DEPTH && folder_open(disc, sector, size, &in))
 	{
-		for (files = 0; files < 2; files++)
-			while (folder_next(&state, path, files, name, PATH_SIZE))
+		for (pass = 0; pass < 3; pass++)
+			while ((base = pass < 2 ? path : depth ? 0 : to->over) && folder_next(&state, base, pass > 0, name, PATH_SIZE))
 				count++;
 		room = sectors_for(size) * SECTOR + (count * 2 * (ENTRY + 64) + SECTOR - 1) / SECTOR * SECTOR;
 		room = room > TABLE_LIMIT ? TABLE_LIMIT : room < SECTOR ? SECTOR : room;
@@ -811,13 +820,15 @@ static uint8_t *merge(image *disc, uint32_t sector, uint32_t size, const char *p
 				end = one.place + ENTRY + (uint32_t)strlen(one.name);
 		good = !more;
 	}
-	for (files = 0; good && files < 2; files++)
+	/* the folders, the files, and those of over */
+	for (pass = 0; good && pass < 3; pass++)
 	{
-		while (good && folder_next(&state, path, files, name, PATH_SIZE))
+		files = pass > 0;
+		while (good && (base = pass < 2 ? path : depth ? 0 : to->over) && folder_next(&state, base, files, name, PATH_SIZE))
 		{
-			if (files && !depth && same(name, "default.xbe"))
+			if (files && !depth && (same(name, "default.xbe") || (pass == 1 && is_in(to->over, name))))
 				continue;
-			good = snprintf(inside, PATH_SIZE, "%s%s%s", path, SLASH, name) < PATH_SIZE;
+			good = snprintf(inside, PATH_SIZE, "%s%s%s", base, SLASH, name) < PATH_SIZE;
 			/* (what is there with that name but the other way around: a file is no folder) */
 			if (!good || find_entry(&in, table, name, files))
 			{
@@ -937,7 +948,7 @@ static int same_file(image *disc, uint32_t sector, uint32_t size, const char *pa
 	return good;
 }
 
-static int has(image *disc, uint32_t sector, uint32_t size, const char *path, int depth)
+static int has(image *disc, uint32_t sector, uint32_t size, const char *path, int depth, const char *over)
 {
 	char *name = malloc(PATH_SIZE), *inside = malloc(PATH_SIZE);
 	const uint8_t *at;
@@ -951,12 +962,12 @@ static int has(image *disc, uint32_t sector, uint32_t size, const char *path, in
 	{
 		while (good && folder_next(&state, path, files, name, PATH_SIZE))
 		{
-			if (files && !depth && same(name, "default.xbe"))
+			if (files && !depth && (same(name, "default.xbe") || is_in(over, name)))
 				continue;
 			at = find_entry(&in, in.table, name, !files);
 			good = at && snprintf(inside, PATH_SIZE, "%s%s%s", path, SLASH, name) < PATH_SIZE
 				&& (files ? same_file(disc, number(at + 4), number(at + 8), inside)
-					: has(disc, number(at + 4), number(at + 8), inside, depth + 1));
+					: has(disc, number(at + 4), number(at + 8), inside, depth + 1, 0));
 		}
 		folder_stop(&state);
 	}
@@ -966,7 +977,11 @@ static int has(image *disc, uint32_t sector, uint32_t size, const char *path, in
 	return good;
 }
 
-int image_has(image *disc, const char *files) { return has(disc, disc->root, disc->root_size, files, 0); }
+int image_has(image *disc, const char *files, const char *over)
+{
+	return (!files || has(disc, disc->root, disc->root_size, files, 0, over))
+		&& (!over || has(disc, disc->root, disc->root_size, over, 0, 0));
+}
 
 /* ---------- doing it */
 
@@ -1008,7 +1023,7 @@ static int put_extra(image *disc, const extra *one)
 	return good && put_nothing(disc, (SECTOR - one->size % SECTOR) % SECTOR);
 }
 
-int image_grow(image *disc, const char *name, uint32_t length, const char *files)
+int image_grow(image *disc, const char *name, uint32_t length, const char *files, const char *over)
 {
 	static plan where;
 	extras more = { 0 };
@@ -1021,7 +1036,8 @@ int image_grow(image *disc, const char *name, uint32_t length, const char *files
 		|| !folder_open(disc, disc->root, size, &in))
 		return 0;
 	base = more.next = where.root;
-	if (files)
+	more.over = over;
+	if (files || over)
 		table = merge(disc, disc->root, disc->root_size, files, 0, &more, &size);
 	else if ((table = malloc(sectors_for(size) * SECTOR + 1)))
 		memcpy(table, in.table, sectors_for(size) * SECTOR);

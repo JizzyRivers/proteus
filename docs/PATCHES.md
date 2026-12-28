@@ -24,7 +24,13 @@ works on normal folders n on `.cci` / `.iso`, no unpackin. a patched game is a c
 
 - **needs more files, see its page**: whoever made it says u gotta put something next to it. look it up on [jayxbox.com](https://www.jayxbox.com)
 
-n what it leaves out: patches for another xbe than `default.xbe` (some games start a second one), patches that rename or change other files of the game, or make the xbe longer in the middle
+## games with more than one xbe
+
+some games start a second xbe, like `bond.xbe` in agent under fire or the 9 of top spin. theres patches for those too n they go in the right one, or in all of em at once. it says **goes in bond.xbe** under it. works the same in a `.cci` / `.iso`
+
+in a normal folder ur own one is called `bond-original.xbe` while the patch is in, all off gives it its name back. the version code has to be the one of that xbe, or for a patch thats only for a second xbe the one of an untouched `default.xbe` from the same disc
+
+n what it leaves out: patches that make one more xbe to put next to the game, patches that rename or change other files of the game, or make the xbe longer in the middle
 
 ## files a patch needs
 
