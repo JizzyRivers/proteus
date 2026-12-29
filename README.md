@@ -1,4 +1,5 @@
 # proteus
+<a href="https://xboxhomebrew.store/browse/?app=proteus"><img src="https://xboxhomebrew.store/badge/available-dark.svg" height="48" alt="Available on the Xbox Homebrew Store"></a>
 
 same game, different shape. one app for ur og xbox that plays recomps n custom versions of games u already own. it finds ur own copy on the hard drive, builds the custom version right next to it, n from then on ur dashboard starts that one. switch back to the original whenever u want
 
