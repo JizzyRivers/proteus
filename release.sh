@@ -25,6 +25,7 @@ from pathlib import Path
 
 version, *others = sys.argv[1:]
 files = {'default.xbe': Path('out/launcher/default.xbe').read_bytes(),
+         'default.tbn': Path('default.tbn').read_bytes(),       # (the picture that dashboards show)
          'LICENSE.txt': b'\n\n'.join(Path(one).read_bytes() for one in
                                   ('LICENSE', 'fonts/Archivo-OFL.txt', 'fonts/Rakkas-OFL.txt',
                                                'src/bearssl/LICENSE.txt')),
