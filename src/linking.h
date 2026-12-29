@@ -19,6 +19,7 @@ typedef struct linking_state
 	int step;
 	char user[64], code[8], words[80];
 	char name[40], key[5];		/* what this Xbox is called, and its key's name on the website: "" if none */
+	char trouble[60];		/* why there is no network, "" while there is one or nobody has looked */
 } linking_state;
 
 /* reads who it is linked to, from E: */
@@ -35,6 +36,8 @@ int linking_newest(char *answer, int size);
 /* once what of these, when update.c got something new: it waits to be taken. It looks after ask_newest did */
 int linking_updates(void);
 enum { UPDATED_GAMES = 1, UPDATED_ITSELF };
+/* when ask_newest has said 0 for some seconds: there really is no cable */
+void linking_no_cable(void);
 /* 1 while ask_newest is not through with all of it */
 int linking_asking(void);
 /* gets a file, in the same thread. 0 if that is busy with something else,

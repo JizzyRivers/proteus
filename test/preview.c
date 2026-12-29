@@ -100,6 +100,9 @@ int main(int count, char **words)
 	v.found = 10, v.row = 0;
 	shot(&v, "new_list", 1000);
 	list[0].newest[0] = v.newest[0] = 0;
+	strcpy(v.link.trouble, "no internet: the router is there, the rest is not");
+	shot(&v, "no-network", 400);
+	v.link.trouble[0] = 0;
 	v.screen = WORKING, v.unpacking = v.can_stop = 1, v.what = "igcs_02s.pak";
 	for (i = 1; i < 100; i += 16)
 	{

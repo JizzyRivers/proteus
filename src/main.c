@@ -694,15 +694,18 @@ static void get_collection(void)
 {
 	static const char *const got_it = "D:\\patches\\new.tmp";
 	char words[sizeof(now.notice)];
-	int percent, count = 0;
+	int percent, count = 0, again = 2;
 
 	now.sheet = 0;
 	snprintf(now.getting, sizeof(now.getting), "jays patches");
 	busy(0);
 	now.can_stop = 1;
 	folder_make("D:\\patches");
+	/* (github makes the zip when somebody asks for it, and the first one to ask
+	may not get all of it) */
+once_more:
 	percent = linking_fetch(PATCHES_JAY, got_it);
-	snprintf(words, sizeof(words), "%s", percent < 0 ? "no network. is the cable in?" : "the network is busy, try again in a bit");
+	snprintf(words, sizeof(words), "%s", percent < 0 ? "no network: the cable is not in" : "the network is busy, try again in a bit");
 	if (percent > 0)
 	{
 		while (linking_fetching(&percent, words, sizeof(words)))
@@ -711,7 +714,15 @@ static void get_collection(void)
 				linking_stop();
 			Sleep(30);
 		}
-		if (!words[0] && !(count = patches_count(got_it)))
+		if (words[0] ? !strncmp(words, "it broke off", 12) : !(count = patches_count(got_it)))
+		{
+			if (again--)
+			{
+				Sleep(1000);
+				goto once_more;
+			}
+		}
+		if (!words[0] && !count)
 			snprintf(words, sizeof(words), "it cant use that file, get it on a pc");
 		else if (!words[0] && !file_move(got_it, "D:\\patches\\" PATCHES_JAY_FILE))
 			snprintf(words, sizeof(words), "could not write it. is the drive full?");
@@ -942,7 +953,7 @@ static void get_file(void)
 	percent = linking_fetch(link, GOT_FILE);
 	if (percent <= 0)
 	{
-		back_to_patches(WENT_WRONG, percent ? "no network. is the cable in?" : "the network is busy, try again in a bit");
+		back_to_patches(WENT_WRONG, percent ? "no network: the cable is not in" : "the network is busy, try again in a bit");
 		return;
 	}
 	while (linking_fetching(&percent, words, sizeof(words)))
@@ -1311,10 +1322,13 @@ int main(void)
 		scroll();
 		linking_get(&now.link);
 		compare_versions(0);
-		/* (the cable takes some seconds after the start) */
-		if (!asked && GetTickCount() - tried > 1000 && GetTickCount() - started < 60000)
+		/* (the cable takes some seconds after the start, a router can take minutes) */
+		if (GetTickCount() - tried > (asked ? 30000 : 1000) && (!asked || (now.link.trouble[0] && now.screen == GAMES && !note.magic[0])))
 		{
-			asked = linking_ask_newest(VERSION);
+			if (linking_ask_newest(VERSION))
+				asked = 1;
+			else if (!asked && GetTickCount() - started > 6000)
+				linking_no_cable();
 			tried = GetTickCount();
 		}
 		if ((now.screen == GAMES || note.magic[0]) && !linking_asking() && (what = linking_updates()))

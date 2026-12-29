@@ -4,6 +4,7 @@
 
 import hashlib
 import io
+import itertools
 import re
 import json
 import os
@@ -1723,18 +1724,28 @@ subjectAltName = DNS:%s
                     data = b'<!DOCTYPE html><html>hello</html>'
                 if kind == '/page/2':
                     head['Content-Type'] = 'text/html; charset=utf-8'
-                if kind == '/chunks':
-                    head['Transfer-Encoding'] = 'chunked'
+                if kind.startswith('/chunks'):
+                    head['Transfer-Encoding'] = 'gzip' if kind == '/chunks/zip' else 'chunked'
+                    data, rest = b'', body
+                    for size in itertools.cycle((1, 15, 16, 4097, 40_000)):
+                        data += b'%X%s\r\n%s\r\n' % (len(rest[:size]), b';some=thing' if size == 15 else b'', rest[:size])
+                        rest = rest[size:]
+                        if not rest:
+                            break
+                    data += b'0\r\n\r\n'
+                    # (what github does: less than all of it, and a proper goodbye)
+                    data = {'/chunks/cut': data[:-9000], '/chunks/noend': data[:-5], '/chunks/none': b'0\r\n\r\n', '/chunks/bad': b'hello\r\n' + data,
+                            '/chunks/long': b'123456789\r\n' + data}.get(kind, data)
                 if kind == '/longhead':
                     head['Set-Cookie'] = 'x' * 12000
                 self.send_response(status)
                 for key, value in head.items():
                     self.send_header(key, value)
-                if kind not in ('/nosize', '/cut', '/chunks'):
+                if kind not in ('/nosize', '/cut') and not kind.startswith('/chunks'):
                     self.send_header('Content-Length', str(len(data) + (5 if kind == '/short' else 0)))
                 self.end_headers()
                 self.wfile.write(data)
-                if name and kind == '/nosize':
+                if name and (kind == '/nosize' or kind.startswith('/chunks')):
                     try:
                         self.connection.unwrap()
                     except OSError:
@@ -1772,7 +1783,9 @@ subjectAltName = DNS:%s
 
     BOTH = (('/file', 'ok 100'), ('/a b%20c?x=1', 'ok 100'), ('/move/1', 'ok 100'), ('/move/long', 'ok 100'), ('/longhead', 'ok 100'), ('/move/https', 'ok 100'),
             ('/move/loop', 'it keeps'), ('/move/away', 'thats not a link'), ('/move/none', 'thats not a link'), ('/gone', 'its gone'),
-            ('/page', 'thats a web page'), ('/page/2', 'thats a web page'), ('/chunks', 'that site does not say'), ('/short', 'it broke off'))
+            ('/page', 'thats a web page'), ('/page/2', 'thats a web page'), ('/short', 'it broke off'),
+            ('/chunks', 'ok -1'), ('/chunks/zip', 'that site does not say'), ('/chunks/cut', 'it broke off'), ('/chunks/noend', 'it broke off'),
+            ('/chunks/none', 'it broke off'), ('/chunks/bad', 'it broke off'), ('/chunks/long', 'it broke off'))
 
     def test_http(self):
         self.ports['https'] = self.site('good')

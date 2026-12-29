@@ -161,6 +161,11 @@ static void scroller(void)
 		text(LEFT, 444, FACE_TEXT, AMBER, line);
 		return;
 	}
+	if (v->link.trouble[0])
+	{
+		text(LEFT, 444, FACE_TEXT, AMBER, v->link.trouble);
+		return;
+	}
 	if (!total)
 		for (i = 0; i < 5; i++)
 			total += widths[i] = (int)(text_width(FACE_TEXT, words[i]) + 0.5f);

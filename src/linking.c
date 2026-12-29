@@ -137,23 +137,58 @@ static int rest(int milliseconds)
 	return stop != 0;
 }
 
-static int start_net(void)
+static const char NO_CABLE[] = "no network: the cable is not in";
+
+static void trouble(const char *why)
+{
+	EnterCriticalSection(&lock);
+	snprintf(now.trouble, sizeof(now.trouble), "%s", why);
+	LeaveCriticalSection(&lock);
+}
+
+void linking_no_cable(void)
+{
+	trouble(NO_CABLE);
+}
+
+/* why there is none, or 0. "" when it had to stop */
+static const char *start_net(void)
 {
 	int error, i;
 
+	if (!(PhyGetLinkState(TRUE) & CABLE))
+	{
+		trouble(NO_CABLE);
+		return NO_CABLE;
+	}
 	if (!net_running)
 	{
 		error = nxNetInit(NULL);
 		if (error == -1)
-			return 0;
+		{
+			trouble("no network: it did not start");
+			return "no network: it did not start";
+		}
 		net_running = 1;
 		nxdk_random_start();
 	}
 	/* (no address yet: the cable may only just have gone in) */
 	for (i = 0; ip4_addr_isany_val(*netif_ip4_addr(g_pnetif)); i++)
-		if (i == 50 || rest(100))
-			return 0;
-	return 1;
+	{
+		if (rest(100))
+			return "";
+		if (i == 50)
+		{
+			trouble("no network: the router gave no address");
+			return "no network: the router gave no address";
+		}
+	}
+	/* ("no internet" stays till a name is found) */
+	EnterCriticalSection(&lock);
+	if (!strncmp(now.trouble, "no network", 10))
+		now.trouble[0] = 0;
+	LeaveCriticalSection(&lock);
+	return 0;
 }
 
 static int store_key(uint8_t key[32])
@@ -179,13 +214,14 @@ static const char *link_up(link_try *link, link_account *account)
 	np_address store;
 	uint8_t key[32], random[32];
 	char path[80], name[100];
+	const char *wrong;
 	DWORD start;
 	int state;
 
 	if (!store_key(key))
 		return "this version cannot link yet, get the newest one";
-	if (!start_net())
-		return "no network. is the cable in?";
+	if ((wrong = start_net()))
+		return wrong;
 	if (stop)
 		return 0;
 	say(LINKING_BUSY, "asking the store for a code");
@@ -232,7 +268,16 @@ static void ask_newest(void)
 	static char answer[sizeof(newest)];
 	np_address store;
 
-	if (!start_net() || stop || !nxdk_find(LINK_HOST, 80, &store) || stop)
+	if (start_net() || stop)
+		return;
+	if (!nxdk_find(LINK_HOST, 80, &store))
+	{
+		if (!stop)
+			trouble("no internet: the router is there, the rest is not");
+		return;
+	}
+	trouble("");
+	if (stop)
 		return;
 	if (http_ask(store.ip, store.port, LINK_HOST, NEWEST_PATH, 0, answer, sizeof(answer)) != 200)
 		return;
@@ -293,6 +338,7 @@ static int find_host(const char *host, int port, unsigned char address[4])
 
 	if (stop || !nxdk_find(host, (uint16_t)port, &found))
 		return 0;
+	trouble("");
 	memcpy(address, found.ip, 4);
 	return 1;
 }
@@ -304,9 +350,10 @@ static void luck(unsigned char *to, int size)
 
 static void fetch_now(void)
 {
-	const char *wrong = !start_net() ? "no network. is the cable in?"
-		: fetch_file(fetch_link, fetch_path, find_host, luck, &fetch_percent, &stop);
+	const char *wrong = start_net();
 
+	if (!wrong)
+		wrong = fetch_file(fetch_link, fetch_path, find_host, luck, &fetch_percent, &stop);
 	EnterCriticalSection(&lock);
 	snprintf(fetch_words, sizeof(fetch_words), "%s", wrong ? wrong : "");
 	LeaveCriticalSection(&lock);
@@ -329,7 +376,7 @@ static void look_for_updates(void)
 	int what = 0;
 
 	/* (a new launcher starts again, and gets the games then) */
-	if (!stop && start_net())
+	if (!stop && !start_net())
 		what = update_fetch_self("D:", "JizzyRivers/proteus", "Proteus", my_version, get_update) ? UPDATED_ITSELF
 			: update_fetch("D:\\recomps", get_update) ? UPDATED_GAMES : 0;
 	EnterCriticalSection(&lock);

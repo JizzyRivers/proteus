@@ -189,7 +189,7 @@ static int call(wire *with, int safe, const unsigned char address[4], int port, 
 	int wrong = 0, all;
 	socklen_t size = sizeof(wrong);
 
-	all = snprintf(head, sizeof(head), "GET %s HTTP/1.0\r\nHost: %s\r\nUser-Agent: proteus\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n",
+	all = snprintf(head, sizeof(head), "GET %s HTTP/1.1\r\nHost: %s\r\nUser-Agent: proteus\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n",
 		path, host);
 	if (all >= (int)sizeof(head) || (with->line = socket(AF_INET, SOCK_STREAM, 0)) < 0)
 		return 0;
@@ -217,9 +217,63 @@ static int call(wire *with, int safe, const unsigned char address[4], int port, 
 	return 0;
 }
 
-/* what is behind the head is in data already. size 0: till the other side says that was all */
-static const char *save(wire *from, char *data, int have, uint32_t size, const char *path, volatile int *percent)
+/* "chunked": it comes in parts with their size in front, and one of size 0 at
+the end. (github cuts what has no size short for who does not know this, and
+ends the line as if that was all) */
+enum { NOT_IN_PARTS, PART_SIZE, REST_OF_LINE, PART, BEHIND_PART, LAST_PART, BAD_PART };
+typedef struct parts { int at, digits; uint32_t left; } parts;
+
+/* leaves only what is in the parts, and says how much that is */
+static int in_parts(parts *with, char *data, int have)
 {
+	int i, got = 0, digit;
+	uint32_t size;
+
+	for (i = 0; i < have && with->at != LAST_PART && with->at != BAD_PART; )
+	{
+		if (with->at == PART)
+		{
+			size = (uint32_t)(have - i) < with->left ? (uint32_t)(have - i) : with->left;
+			memmove(data + got, data + i, size);
+			got += (int)size;
+			i += (int)size;
+			if (!(with->left -= size))
+				with->at = BEHIND_PART;
+			continue;
+		}
+		digit = (unsigned char)data[i++];
+		if (with->at == BEHIND_PART)
+		{
+			if (digit == '\n')
+				with->at = PART_SIZE;
+			else if (digit != '\r')
+				with->at = BAD_PART;
+			continue;
+		}
+		if (digit == '\n')
+		{
+			with->at = !with->digits ? BAD_PART : with->left ? PART : LAST_PART;
+			with->digits = 0;
+			continue;
+		}
+		if (with->at == REST_OF_LINE)
+			continue;
+		digit = digit >= '0' && digit <= '9' ? digit - '0' : (digit | 32) >= 'a' && (digit | 32) <= 'f' ? (digit | 32) - 'a' + 10 : -1;
+		if (digit < 0)
+			with->at = with->digits ? REST_OF_LINE : BAD_PART;
+		else if (++with->digits > 8)
+			with->at = BAD_PART;
+		else
+			with->left = with->left << 4 | (uint32_t)digit;
+	}
+	return got;
+}
+
+/* what is behind the head is in data already. size 0: till the last part, or
+without parts till the other side says that was all */
+static const char *save(wire *from, char *data, int have, uint32_t size, int chunked, const char *path, volatile int *percent)
+{
+	parts part = { chunked ? PART_SIZE : NOT_IN_PARTS, 0, 0 };
 	file to = file_create(path);
 	uint32_t done = 0, most = size ? size : BIGGEST;
 	const char *wrong = 0;
@@ -231,11 +285,21 @@ static const char *save(wire *from, char *data, int have, uint32_t size, const c
 	{
 		if (!have && (have = hear(from, data, PIECE)) <= 0)
 		{
-			over = !have && !size && done;
+			over = !have && !size && !chunked && done;
 			if (!over)
 				wrong = *from->stop ? "stopped" : "it broke off halfway. try again";
+			continue;
 		}
-		else if (!done && have > 4 && data[0] == '<' && (data[1] == '!' || same(data + 1, "htm", 3)))
+		if (chunked)
+		{
+			have = in_parts(&part, data, have);
+			over = part.at == LAST_PART;
+			if (part.at == BAD_PART || (over && !done && !have))
+				wrong = "it broke off halfway. try again";
+		}
+		if (wrong || !have)
+			continue;
+		if (!done && have > 4 && data[0] == '<' && (data[1] == '!' || same(data + 1, "htm", 3)))
 			wrong = PAGE;
 		else
 		{
@@ -264,7 +328,7 @@ const char *fetch_file(const char *link, const char *path, fetch_find find, fetc
 	unsigned char address[4];
 	const char *wrong = "it keeps sending u somewhere else";
 	wire with = { -1, 0, stop, 0 };
-	int hop, port, have, got, status, safe, was_safe = 0;
+	int hop, port, have, got, status, safe, chunked, was_safe = 0;
 	uint32_t size;
 
 	(void)http_ask;
@@ -335,10 +399,13 @@ const char *fetch_file(const char *link, const char *path, fetch_find find, fetc
 			got = line_of(data, "content-length", text, sizeof(text));
 			if (got && strspn(text, "0123456789") == strlen(text) && strlen(text) < 10)
 				size = (uint32_t)strtoul(text, 0, 10);
-			/* (without it only https knows if all of it came) */
-			if (line_of(data, "transfer-encoding", from, sizeof(from)))
+			/* (without it only the parts or https know if all of it came) */
+			chunked = line_of(data, "transfer-encoding", from, sizeof(from));
+			if (chunked)
+				size = 0;
+			if (chunked && (strlen(from) != 7 || !same(from, "chunked", 7)))
 				wrong = "that site does not say how big it is";
-			else if (!size && (got || !safe))
+			else if (!chunked && !size && (got || !safe))
 				wrong = "that site does not say how big it is";
 			else if (size > BIGGEST)
 				wrong = "thats too big for in here. get it on a pc";
@@ -346,7 +413,7 @@ const char *fetch_file(const char *link, const char *path, fetch_find find, fetc
 			{
 				have -= (int)(end + 4 - data);
 				memmove(data, end + 4, (size_t)have);
-				wrong = save(&with, data, have, size, path, percent);
+				wrong = save(&with, data, have, size, chunked, path, percent);
 			}
 		}
 		break;
