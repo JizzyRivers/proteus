@@ -15,4 +15,7 @@ enum { NEWEST_VERSION = 16 };
 /* 1 and the version, if the answer has a newer one of name than mine */
 int newest_find(const char *answer, const char *name, const char *mine, char version[NEWEST_VERSION]);
 
+/* are both versions, and is the first one the newer? A second one that is none counts as older */
+int newest_newer(const char *one, const char *two);
+
 #endif

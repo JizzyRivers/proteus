@@ -31,9 +31,24 @@ next = the pal version
 | `feature` | one thing thats in it, up to 6 of these. X on the games page shows them. about 34 letters fit |
 | `next` | one thing ur working on, up to 4. only put stuff here ur really gonna do |
 
+| `repo` | `who/what` on github. proteus looks there for new versions, see below |
+| `from` | `us.rcp some/folder/a long name.JMP`: that patch isnt in the release, its this file in the repo |
+
 the whole file has to stay under 4 kb. proteus 0.4 n older skip `feature` n `next`
 
 `;` or `#` starts a comment. if any patch in the folder is broken the whole recomp is left out
+
+## updates
+
+with `repo = JizzyRivers/timesplitters-dx` proteus looks at the **latest release** of that repo when it starts. to put out a new version:
+
+1. make a release w the version in its tag: `build-12`, `v1.3`, `1.10`. higher than wats out
+2. put the `.rcp` files in it, same names as in `recomp.ini`. n the `recomp.ini` too if somethin in it changed
+3. done. every proteus w a cable gets it the next time it starts n builds it
+
+`file` has to stay the same. is somethin missing or broken in there, everybody just keeps the one they have. pre-releases n drafts dont count, good for testin
+
+a folder w only a `recomp.ini` works too (version `0`), then proteus gets the patches the first time its online. only for patches, not for a complete xbe
 
 ## a complete xbe instead of a patch
 

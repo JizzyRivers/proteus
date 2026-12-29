@@ -1,6 +1,7 @@
 #!/bin/sh
 # Makes out/Proteus-<version>.zip: the launcher with the recomps that are ok to
-# share. Nothing gets published, that is up to u.
+# share. Nothing gets published, that is up to u. Every proteus gets it by itself then:
+# the release has to be v<version> with this zip in it, called like it is.
 #   ./release.sh [folder of another recomp, with its recomp.ini] ...
 set -e
 cd "$(dirname "$0")"
@@ -28,16 +29,19 @@ files = {'default.xbe': Path('out/launcher/default.xbe').read_bytes(),
                                   ('LICENSE', 'fonts/Archivo-OFL.txt', 'fonts/Rakkas-OFL.txt',
                                                'src/bearssl/LICENSE.txt')),
          'patches/README.md': Path('docs/PATCHES.md').read_bytes()}
-for folder in map(Path, ['out/downloads/tsfp', *others]):
+for folder in map(Path, ['out/downloads/tsfp', 'recomps/vccrystal', *others]):
     for one in folder.iterdir():
         files[f'recomps/{folder.name}/{one.name}'] = one.read_bytes()
+ini = files['recomps/tsfp/recomp.ini']      # (build 11 came out before there was a repo line)
+if b'\nrepo' not in ini:
+    files['recomps/tsfp/recomp.ini'] = ini.rstrip() + b'\nrepo = JizzyRivers/timesplitters-dx\n'
 for path, data in files.items():        # what the launcher would refuse
     if path.endswith('recomp.ini'):
         for line in data.decode().splitlines():
             key, _, value = (part.strip() for part in line.partition('='))
             if key == 'xbe':
                 xbe = files[f'{path[:-10]}{value}']
-            if key == 'patch':
+            if key == 'patch' and '\nversion = 0' not in data.decode():     # (0: it gets them itself)
                 files[f'{path[:-10]}{value}']
             if key == 'sha256' and hashlib.sha256(xbe).hexdigest() != value:
                 sys.exit(f'{path}: that is not the xbe it says')

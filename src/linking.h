@@ -27,10 +27,14 @@ void linking_start(void);
 /* it goes back to LINKING_IDLE, a moment later */
 void linking_stop(void);
 void linking_get(linking_state *state);
-/* asks the store what is out, in the background */
-void linking_ask_newest(void);
+/* asks the store what is out, and the repos of the games, in the background. 0: there is no cable, or it
+does not know yet, right after the start */
+int linking_ask_newest(const char *version);
 /* 1 and what it answered, once: for newest_find */
 int linking_newest(char *answer, int size);
+/* once what of these, when update.c got something new: it waits to be taken. It looks after ask_newest did */
+int linking_updates(void);
+enum { UPDATED_GAMES = 1, UPDATED_ITSELF };
 /* gets a file, in the same thread. 0 if that is busy with something else,
 -1 without a cable */
 int linking_fetch(const char *link, const char *path);

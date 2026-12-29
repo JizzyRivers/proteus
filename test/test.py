@@ -3,6 +3,9 @@
 """python3 test/test.py    needs linux n gcc. The launcher's own code, on made-up xbes."""
 
 import hashlib
+import io
+import re
+import json
 import os
 import random
 import shutil
@@ -18,6 +21,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import zipfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from urllib.parse import quote
 
 HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE.parent / 'tools'), str(HERE)]
@@ -54,7 +58,7 @@ class Launcher(unittest.TestCase):
         subprocess.run(['gcc', '-std=c99', '-D_DEFAULT_SOURCE', '-g', '-O1', '-Wall', '-Wextra', '-Werror',
                         '-Wno-format-truncation', '-fsanitize=address,undefined',
                         '-fno-sanitize-recover=all', '-o', cls.cli, HERE / 'cli.c', HERE / 'files_posix.c',
-                        HERE / '../src/recomp.c', HERE / '../src/image.c', HERE / '../src/patches.c', HERE / '../src/unzip.c', HERE / '../src/extras.c', HERE / '../src/newest.c',
+                        HERE / '../src/recomp.c', HERE / '../src/image.c', HERE / '../src/patches.c', HERE / '../src/unzip.c', HERE / '../src/extras.c', HERE / '../src/newest.c', HERE / '../src/update.c',
                         HERE / '../src/sha256.c'], check=True)
 
     @classmethod
@@ -629,6 +633,144 @@ class Launcher(unittest.TestCase):
                 shutil.move(kept, self.root / 'patches' / 'some.zip')
                 self.assertEqual(self.patches('awake', sleep, **self.env)[-1], 'awake 1 left 0 resting 0')
                 self.patches('0', '000', **self.env)
+
+    def web(self, **files):
+        shutil.rmtree(self.root / 'web', ignore_errors=True)
+        (self.root / 'web').mkdir()
+        return self.root / 'web'
+
+    def release(self, repo, tag, files, there=()):
+        """the newest one on a made-up github, there: files in the repo itself"""
+        web = self.web()
+        name = lambda link: ''.join('_' if one in '/:%' else one for one in link)
+        answer = {'url': 'x', 'tag_name': tag, 'name': 'a name', 'assets': [{'name': one, 'size': len(data)} for one, data in files.items()]}
+        (web / name(f'api.github.com/repos/{repo}/releases/latest')).write_text(json.dumps(answer))
+        for one, data in files.items():
+            (web / name(f'github.com/{repo}/releases/download/{tag}/{one}')).write_bytes(data)
+        for one, data in dict(there).items():
+            (web / name(f'raw.githubusercontent.com/{repo}/{tag}/{quote(one)}')).write_bytes(data)
+
+    def update(self, **env):
+        done = subprocess.run([self.cli, 'update', self.recomps], capture_output=True, text=True,
+                              env={**os.environ, 'UPDATE_WEB': str(self.root / 'web'), **env})
+        self.assertEqual((done.returncode, done.stderr), (0, ''))
+        return [line for line in done.stdout.splitlines() if not line.startswith('get ')]
+
+    def test_update_from_its_repo(self):
+        self.both()
+        first = make_patch.make(self.game, self.custom)
+        self.put_recomp([first], repo='some/game')
+        self.assertEqual(self.run_cli('build', **self.env)[2], 'build 0 ready')
+        self.patches('0', '111', **self.env)
+        self.assertUsed(self.together, False)
+        before = self.tree(self.recomps)
+        # nothing newer, nothing there, no net, a version that is none
+        for tag in ('build-1', 'build-0.9', 'build', ''):
+            self.release('some/game', tag, {'0.rcp': first})
+            self.assertEqual(self.update(), ['new 0', 'taken 0'])
+            self.assertEqual(self.tree(self.recomps), before)
+        self.web()
+        self.assertEqual(self.update(), ['new 0', 'taken 0'])
+        self.custom[-20:] = bytes(20)
+        self.together[-20:] = bytes(20)
+        second = make_patch.make(self.game, self.custom)
+        ini = b'name = A Game\nplay = Online co-op\nversion = 2\nfile = online.xbe\npatch = 0.rcp\nfeature = more'
+        # one of its files is missing or broken, or it would make another xbe: the old one stays
+        for files in ({'recomp.ini': ini}, {'recomp.ini': ini, '0.rcp': second[:-9]}, {'recomp.ini': ini.replace(b'online.xbe', b'other.xbe'), '0.rcp': second},
+                      {'recomp.ini': ini.replace(b'0.rcp', b'../0.rcp'), '0.rcp': second}):
+            self.release('some/game', 'build-2', files)
+            self.assertEqual(self.update()[1], 'taken 0')
+            self.assertEqual(self.tree(self.recomps), before)
+        self.release('some/game', 'build-2', {'recomp.ini': ini, '0.rcp': second})
+        # it waits till somebody takes it
+        self.assertEqual(self.update(UPDATE_LEAVE='1'), ['new 1'])
+        self.assertEqual({name: data for name, data in self.tree(self.recomps)['test'].items() if name != 'new'}, before['test'])
+        self.assertEqual(self.run_cli(**self.env)[:1], ['recomps 1 bad 0'])
+        self.assertEqual(self.update(), ['new 1', 'taken 1'])
+        self.assertEqual(sorted(self.tree(self.recomps)['test']), ['0.rcp', 'recomp.ini'])
+        self.assertRegex(self.run_cli(**self.env)[1], '^old')
+        self.assertEqual(self.run_cli('build', **self.env)[2], 'build 0 ready both')
+        self.assertUsed(self.together, False)
+        # it still knows its repo, and has it now
+        self.assertEqual(self.update(), ['new 0', 'taken 0'])
+
+    def test_update_itself(self):
+        home = self.root / 'launcher'
+        shutil.copytree(self.recomps, home / 'recomps')
+        old, new = xbe(200_000, 1), xbe(210_000, 2)
+        (home / 'default.xbe').write_bytes(old)
+        (home / 'found.txt').write_text('mine')
+        self.recomps, keep = home / 'recomps', self.recomps
+        patch = make_patch.make(self.game, self.custom)
+        shutil.rmtree(self.recomps / 'test', ignore_errors=True)
+        self.put_recomp([patch], name='same', version='3')
+        self.put_recomp([patch], name='newer', version='2', repo='some/game')
+        self.put_recomp([patch], name='older', version='5', repo='some/game')
+        before = self.tree(home)
+
+        def packed(**files):
+            data = io.BytesIO()
+            with zipfile.ZipFile(data, 'w', zipfile.ZIP_DEFLATED) as out:
+                for name, content in files.items():
+                    out.writestr(name, content)
+            return data.getvalue()
+
+        ini = 'name = A\nplay = B\nfile = online.xbe\nrepo = some/game\npatch = 0.rcp\nversion = '
+        files = {'default.xbe': new, 'LICENSE.txt': b'x', 'recomps/../x.xbe': b'no'}
+        for name, version in (('same', '3'), ('newer', '4'), ('older', '4'), ('another', '1')):
+            files |= {f'recomps/{name}/recomp.ini': ini + version, f'recomps/{name}/0.rcp': patch}
+        files['recomps/later/recomp.ini'] = ini + '0'
+
+        def go(version, tag, data, name=None):
+            self.release('some/launcher', tag, {name or f'Launcher-{tag.lstrip("v")}.zip': data})
+            return self.update_self(version)
+
+        good = packed(**files)
+        for version, tag, data, name in (('0.9', 'v0.9', good, None), ('0.10', 'v0.9', good, None), ('0.8', 'v0.9', good, 'Other-0.9.zip')):
+            self.assertEqual(go(version, tag, data, name), ['new 0', 'taken 0'])
+            self.assertEqual(self.tree(home), before)
+        # broken ones change nothing, and are not got again
+        for tag, data in (('v0.9', good[:-3000]), ('v0.10', packed(**{'default.xbe': b'not an xbe' * 30000})), ('v0.11', packed(**{'x.txt': b'x'}))):
+            self.assertEqual(go('0.8', tag, data), ['new 1', 'taken 0'])
+            self.assertEqual({name: one for name, one in self.tree(home).items() if name != 'updated.txt'}, before)
+            self.assertEqual(self.update_self('0.8'), ['new 0', 'taken 0'])
+        self.assertEqual(go('0.8', 'v0.12', good), ['new 1', 'taken 1'])
+        after = self.tree(home)
+        self.assertEqual((after['default.xbe'], after['default.old'], after['found.txt']), (new, old, b'mine'))
+        self.assertEqual(sorted(after), ['default.old', 'default.xbe', 'found.txt', 'recomps', 'updated.txt'])
+        self.assertEqual({name: re.search(rb'version = (\d+)', one['recomp.ini'])[1] for name, one in after['recomps'].items()},
+                         {'same': b'3', 'newer': b'4', 'older': b'5', 'another': b'1', 'later': b'0'})
+        self.assertIn(b'repo', after['recomps']['same']['recomp.ini'])
+        self.assertEqual({name: sorted(one) for name, one in after['recomps'].items() if name != 'later'},
+                         {name: ['0.rcp', 'recomp.ini'] for name in ('same', 'newer', 'older', 'another')})
+        self.assertEqual(self.update_self('0.12'), ['new 0', 'taken 0'])
+        self.recomps = keep
+
+    def update_self(self, version):
+        done = subprocess.run([self.cli, 'update', self.root / 'launcher'], capture_output=True, text=True,
+                              env={**os.environ, 'UPDATE_WEB': str(self.root / 'web'), 'UPDATE_SELF': version})
+        self.assertEqual((done.returncode, done.stderr), (0, ''))
+        return [line for line in done.stdout.splitlines() if not line.startswith('get ')]
+
+    def test_update_a_patch_out_of_a_repo(self):
+        """like Crystal Edition: only a recomp.ini to begin with, and its .jmp with a name too long for the console"""
+        long = 'patches/Some Game 5454000F {720p} (NTSC) [Somebody].JMP'
+        env = {'PATCHES_RECOMPS': str(self.recomps), 'PATCHES_FOLDER': str(self.root / 'patches')}
+        shutil.rmtree(self.recomps, ignore_errors=True)
+        self.put_recomp([], play='Crystal Edition', version='0', file='crystal.xbe', repo='some/one', patch='a.jmp', **{'from': 'a.jmp ' + long})
+        self.assertEqual(self.run_cli(**env)[0], 'recomps 0 bad 0')
+        made = {}
+        for tag, value in (('1.10', 1), ('1.11', 2)):
+            made[tag] = bytearray(self.game)
+            made[tag][90000:90004] = bytes([value] * 4)
+            _, data = self.jmp([('at', '15F90:' + f'{value:02X}' * 4)], zlib.crc32(self.game))
+            self.release('some/one', tag, {'all.zip': b'zip'}, {long: data})
+            self.assertEqual(self.update(), ['new 1', 'taken 1'])
+            self.assertEqual(self.update(), ['new 0', 'taken 0'])
+            self.assertRegex(self.run_cli(**env)[1], '^retail' if value == 1 else '^old')
+            self.assertEqual(self.run_cli('build', **env)[2], 'build 0 ready')
+            self.assertEqual(self.run_cli('on', **env)[2], 'on 0 ready on')
+            self.assertUsed(made[tag], False)
 
     def test_together_and_a_new_version_of_the_recomp(self):
         self.both()
@@ -1566,7 +1708,7 @@ subjectAltName = DNS:%s
                 head, data, status = {}, body, 200
                 if kind.startswith('/move'):
                     status, data = 302, b''
-                    head['Location'] = {'/move/1': '/file', '/move/2': f'http://x:{ports["http"]}/file', '/move/loop': '/move/loop',
+                    head['Location'] = {'/move/1': '/file', '/move/long': '/file?' + 'x' * 1200, '/move/2': f'http://x:{ports["http"]}/file', '/move/loop': '/move/loop',
                                         '/move/https': f'https://localhost:{ports.get("https")}/file', '/move/away': 'ftp://x/'}.get(kind, '')
                 if kind == '/gone':
                     status = 404
@@ -1621,7 +1763,7 @@ subjectAltName = DNS:%s
             self.assertTrue(done.stdout.startswith(says), done.stdout)
             self.assertEqual(to.read_bytes() if to.exists() else None, self.body if says.startswith('ok') else None)
 
-    BOTH = (('/file', 'ok 100'), ('/a b%20c?x=1', 'ok 100'), ('/move/1', 'ok 100'), ('/longhead', 'ok 100'), ('/move/https', 'ok 100'),
+    BOTH = (('/file', 'ok 100'), ('/a b%20c?x=1', 'ok 100'), ('/move/1', 'ok 100'), ('/move/long', 'ok 100'), ('/longhead', 'ok 100'), ('/move/https', 'ok 100'),
             ('/move/loop', 'it keeps'), ('/move/away', 'thats not a link'), ('/move/none', 'thats not a link'), ('/gone', 'its gone'),
             ('/page', 'thats a web page'), ('/page/2', 'thats a web page'), ('/chunks', 'that site does not say'), ('/short', 'it broke off'))
 

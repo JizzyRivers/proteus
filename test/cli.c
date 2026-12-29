@@ -9,6 +9,7 @@ One line for each game it finds, and what came of it. */
 #include "../src/newest.h"
 #include "../src/patches.h"
 #include "../src/recomp.h"
+#include "../src/update.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -121,6 +122,28 @@ static int extras(int count, char **words)
 	return 0;
 }
 
+/* update <recomps folder>: from the folder UPDATE_WEB, the links are in it as names with _ for / : and % */
+static int get(const char *link, const char *path)
+{
+	char from[1000], *at, text[4096];
+	FILE *in, *out;
+	size_t length;
+
+	printf("get %s\n", link);
+	snprintf(from, sizeof(from), "%s/%s", getenv("UPDATE_WEB"), link + 8);
+	for (at = from + strlen(getenv("UPDATE_WEB")) + 1; *at; at++)
+		if (strchr("/:%", *at))
+			*at = '_';
+	if (!(in = fopen(from, "rb")))
+		return 0;
+	if (!(out = fopen(path, "wb")))
+		return fclose(in), 0;
+	while ((length = fread(text, 1, sizeof(text), in)))
+		fwrite(text, 1, length, out);
+	fclose(in);
+	return !fclose(out);
+}
+
 int main(int count, char **words)
 {
 	static const char *const states[] = { "unknown", "retail", "old", "ready", "packed" };
@@ -135,6 +158,19 @@ int main(int count, char **words)
 
 		i = newest_find(words[2], words[3], words[4], version);
 		printf("%d %s\n", i, version);
+		return 0;
+	}
+	if (count == 3 && !strcmp(words[1], "update"))
+	{
+		if (getenv("UPDATE_SELF"))
+		{
+			printf("new %d\n", update_fetch_self(words[2], "some/launcher", "Launcher", getenv("UPDATE_SELF"), get));
+			printf("taken %d\n", update_take_self(words[2]));
+			return 0;
+		}
+		printf("new %d\n", update_fetch(words[2], get));
+		if (!getenv("UPDATE_LEAVE"))
+			printf("taken %d\n", update_take(words[2]));
 		return 0;
 	}
 	if (count > 6 && !strcmp(words[1], "extras"))

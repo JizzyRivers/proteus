@@ -8,13 +8,16 @@ no game files in here n none get downloaded. u need ur own copy of the game, rip
 
 press **X** on a game to see whats in it n whats comin up
 
-when it starts it asks xboxhomebrew.store if theres a newer version of proteus or a game in it, n tells u. it only tells u, it dont download nothin. no cable, no store? then it just dont say anything
+when it starts w the cable in it looks at every games own repo on github for a newer release. is there one it gets it, checks it n builds it, ur patches n on/off stay like u had em. a newer proteus goes in the same way, from the releases in here: it swaps itself n starts again, the one u had is `default.old` next to it if u want it back. no cable? then u just play wat u got. dont want that for a game, take the `repo` line out of its `recomp.ini`
 
 ## games in it
 
 | game | what u get | ur copy |
 |---|---|---|
 | timesplitters future perfect | [timesplitters dx](https://github.com/JizzyRivers/timesplitters-dx): online story co-op, shared mapmaker maps | US |
+| gta vice city | [crystal edition](https://github.com/JayYardley/GTA-Vice-City-Crystal-Edition) by jay: 720p, 60 fps, new camera n hud. proteus gets it straight from his repo, so cable in the first time | 5454000F n 54540073 |
+
+somethin wrong in one of em, or u made it better? go to its repo n send a pull request. next release everybody has it
 
 ## how it works
 
@@ -80,7 +83,7 @@ put that n a small `recomp.ini` in `recomps/yourgame/`, done. [docs/FORMAT.md](d
 ## what dont work
 
 - games still on a disc, they gotta be on the hard drive
-- patches arent signed yet, so only get the launcher from somewhere u trust
+- the updates come over https from the repo thats in the `recomp.ini`, n thats all that says theyre good. so only get the launcher from somewhere u trust, n only add repos u trust
 
 the `.cci` format is from team resurgents [libCCI](https://github.com/Team-Resurgent/libCCI) docs, big thanks for writing that down. https is [BearSSL](https://www.bearssl.org) by thomas pornin, MIT, in `src/bearssl`
 

@@ -184,7 +184,7 @@ static void hang_up(wire *with)
 static int call(wire *with, int safe, const unsigned char address[4], int port, const char *host, const char *path, fetch_luck luck)
 {
 	struct sockaddr_in to;
-	char head[1200];
+	char head[2400];
 	unsigned char random[32];
 	int wrong = 0, all;
 	socklen_t size = sizeof(wrong);
@@ -260,7 +260,7 @@ static const char *save(wire *from, char *data, int have, uint32_t size, const c
 
 const char *fetch_file(const char *link, const char *path, fetch_find find, fetch_luck luck, volatile int *percent, const volatile long *stop)
 {
-	char host[100], where[800], next[800], from[800], text[24], *data = malloc(PIECE + 1), *end = 0;
+	char host[100], where[2000], next[2000], from[2000], text[24], *data = malloc(PIECE + 1), *end = 0;
 	unsigned char address[4];
 	const char *wrong = "it keeps sending u somewhere else";
 	wire with = { -1, 0, stop, 0 };

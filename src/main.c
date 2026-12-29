@@ -14,6 +14,7 @@ test/testgame on E:, so all of it can be tried without a real game. */
 #include "screens.h"
 #include "sound.h"
 #include "tune.h"
+#include "update.h"
 
 #include <SDL.h>
 #include <hal/video.h>
@@ -22,6 +23,7 @@ test/testgame on E:, so all of it can be tried without a real game. */
 #include <stdio.h>
 #include <string.h>
 #include <windows.h>
+#include <xboxkrnl/xboxkrnl.h>
 
 #define VERSION "0.8"
 
@@ -415,6 +417,55 @@ static void set_up(const char *title, const char *words)
 		went(WENT_WRONG, "he got away", recomp_error(error));
 	else
 		went(WENT_WELL, title, words);
+}
+
+/* games that have an older one in, from an older recomps folder. Their patches stay in. how many */
+static int build_new_ones(void)
+{
+	char words[80];
+	int i, count = 0;
+
+	for (i = 0; i < now.found; i++)
+		if (installs[i].state == INSTALL_OLD)
+		{
+			now.chosen = i;
+			busy(0);
+			snprintf(words, sizeof(words), "%s %s is in", list[installs[i].recomp].play, list[installs[i].recomp].version);
+			set_up("new version", words);
+			list_actions();
+			count_room(1);
+			count++;
+		}
+	return count;
+}
+
+static void take_updates(int what)
+{
+	char self[PATH_SIZE];
+
+	if (what == UPDATED_ITSELF)
+	{
+		snprintf(now.getting, sizeof(now.getting), "a new proteus");
+		busy(0);
+		now.resting = -1;
+		draw_progress(50, "he changes, one moment");
+		if (update_take_self("D:"))
+		{
+			draw_progress(100, "here he comes");
+			snprintf(self, sizeof(self), "%.*s", (int)XeImageFileName->Length, XeImageFileName->Buffer);
+			leave();
+			XLaunchXBE(self);
+			XReboot();
+		}
+		now.getting[0] = 0;
+		now.resting = patches_resting(STOCK_FILE);
+		look(0);
+		return;
+	}
+	if (!update_take("D:\\recomps"))
+		return;
+	look(0);
+	build_new_ones();
 }
 
 /* to the drive it is on, or else the first that has room */
@@ -1117,7 +1168,8 @@ static uint32_t memory_pages(void)
 int main(void)
 {
 	char device[40];
-	int i, button;
+	int i, button, asked, what;
+	DWORD started, tried;
 
 	screen_start();
 	SDL_Init(SDL_INIT_GAMECONTROLLER);
@@ -1142,7 +1194,9 @@ int main(void)
 #endif
 	linking_look();
 	look(0);
-	linking_ask_newest();
+	build_new_ones();
+	asked = linking_ask_newest(VERSION);
+	started = tried = GetTickCount();
 	while (running)
 	{
 		while (running && (button = next_button()) >= 0)
@@ -1150,6 +1204,14 @@ int main(void)
 		scroll();
 		linking_get(&now.link);
 		compare_versions(0);
+		/* (the cable takes some seconds after the start) */
+		if (!asked && GetTickCount() - tried > 1000 && GetTickCount() - started < 60000)
+		{
+			asked = linking_ask_newest(VERSION);
+			tried = GetTickCount();
+		}
+		if (now.screen == GAMES && (what = linking_updates()))
+			take_updates(what);
 		give();
 		Sleep(10);
 	}

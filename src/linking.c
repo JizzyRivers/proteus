@@ -8,6 +8,7 @@ launcher starts: without a cable or an answer nobody hears about that. */
 #include "fetch.h"
 #include "files.h"
 #include "newest.h"
+#include "update.h"
 #include "store_key.h"
 #include "online/http.h"
 #include "online/link.h"
@@ -28,6 +29,8 @@ static int have_lock, net_running;
 /* under the lock: is the thread busy, only with asking for versions, and has it to link after that? */
 static int running, asking, link_next;
 static char newest[1000];
+static int updates;
+static const char *my_version;
 static volatile LONG stop;
 static char fetch_link[400], fetch_path[PATH_SIZE], fetch_words[80];
 static int fetch_next;
@@ -238,6 +241,17 @@ static void ask_newest(void)
 	LeaveCriticalSection(&lock);
 }
 
+int linking_updates(void)
+{
+	int there;
+
+	EnterCriticalSection(&lock);
+	there = updates;
+	updates = 0;
+	LeaveCriticalSection(&lock);
+	return there;
+}
+
 int linking_newest(char *answer, int size)
 {
 	int there;
@@ -288,11 +302,39 @@ static void fetch_now(void)
 	LeaveCriticalSection(&lock);
 }
 
+/* for update.c. Whoever pressed a button goes first, it looks again the next time */
+static int get_update(const char *link, const char *path)
+{
+	static volatile int percent;
+	int busy;
+
+	EnterCriticalSection(&lock);
+	busy = stop || fetch_next || link_next;
+	LeaveCriticalSection(&lock);
+	return !busy && !fetch_file(link, path, find_host, luck, &percent, &stop);
+}
+
+static void look_for_updates(void)
+{
+	int what = 0;
+
+	/* (a new launcher starts again, and gets the games then) */
+	if (!stop && start_net())
+		what = update_fetch_self("D:", "JizzyRivers/proteus", "Proteus", my_version, get_update) ? UPDATED_ITSELF
+			: update_fetch("D:\\recomps", get_update) ? UPDATED_GAMES : 0;
+	EnterCriticalSection(&lock);
+	updates = what;
+	LeaveCriticalSection(&lock);
+}
+
 static DWORD WINAPI work(LPVOID nothing)
 {
 	(void)nothing;
 	if (asking)
+	{
 		ask_newest();
+		look_for_updates();
+	}
 	EnterCriticalSection(&lock);
 	asking = 0;
 	while (fetch_next)
@@ -331,13 +373,17 @@ static int start_work(void)
 	return running;
 }
 
-void linking_ask_newest(void)
+int linking_ask_newest(const char *version)
 {
+	int good;
+
+	my_version = version;
 	/* (looking for an address would only take time) */
 	if (!(PhyGetLinkState(TRUE) & CABLE))
-		return;
+		return 0;
 	EnterCriticalSection(&lock);
-	if (!running)
+	good = !running;
+	if (good)
 	{
 		asking = 1;
 		link_next = 0;
@@ -345,6 +391,7 @@ void linking_ask_newest(void)
 			asking = 0;
 	}
 	LeaveCriticalSection(&lock);
+	return good;
 }
 
 void linking_start(void)

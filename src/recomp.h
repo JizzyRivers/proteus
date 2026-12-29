@@ -93,6 +93,9 @@ enum
 use are left out and counted in *bad */
 int recomps_load(recomp *list, int size, const char *folder, int *bad);
 
+/* is what is in this folder a recomp it can use? */
+int recomp_good(const char *folder);
+
 /* looks for the games in one drive (or folder): adds to list, new count.
 Beside a disc image there is a small default.xbe that starts it, and most have
 the game's title id: only thorough looks inside every image, which takes

@@ -267,7 +267,7 @@ static int load_recomp(recomp *into, const char *folder)
 	char path[PATH_SIZE], xbe[PATH_SIZE] = "", title[12] = "", hash[68] = "", *line, *next, *value, *end;
 	uint32_t size;
 	file from;
-	int good;
+	int good, repo = 0;
 
 	memset(into, 0, sizeof(*into));
 	if (!join(path, folder, "recomp.ini") || !(from = file_open(path)))
@@ -298,7 +298,9 @@ static int load_recomp(recomp *into, const char *folder)
 			;
 		*end = 0;
 
-		if (same_word(line, "name"))
+		if (same_word(line, "repo"))
+			repo = 1;
+		else if (same_word(line, "name"))
 			copy_value(into->name, sizeof(into->name), value);
 		else if (same_word(line, "play"))
 			copy_value(into->play, sizeof(into->play), value);
@@ -326,7 +328,7 @@ static int load_recomp(recomp *into, const char *folder)
 			if (into->patches == RECOMP_PATCHES || strpbrk(value, "/\\:")
 				|| !join(path, folder, value) || !(strlen(value) > 4 && same_word(value + strlen(value) - 4, ".jmp")
 					? load_jmp : load_patch)(&into->patch[into->patches], path))
-				return 0;
+				return repo && !file_exists(path) ? -1 : 0;
 			into->patches++;
 		}
 	}
@@ -348,13 +350,45 @@ int recomps_load(recomp *list, int size, const char *folder, int *bad)
 	*bad = 0;
 	while (count < size && folder_next(&state, folder, 0, name, sizeof(name)))
 	{
-		if (join(path, folder, name) && load_recomp(&list[count], path))
-			count++;
-		else
-			++*bad;
+		int good = join(path, folder, name) ? load_recomp(&list[count], path) : 0;
+
+		/* (-1: only its recomp.ini, update.c gets the rest) */
+		count += good == 1;
+		*bad += !good;
 	}
 	folder_stop(&state);
 	return count;
+}
+
+/* are all the edits there, and nothing behind them? */
+static int whole_patch(const recomp_patch *patch)
+{
+	file from = file_open(patch->path);
+	uint32_t size = from ? file_size(from) : 0, at = HEADER + patch->masks * 8, i;
+	uint8_t *data = size && size <= LONGEST ? malloc(size) : 0;
+	int good = data && file_read(from, data, size);
+
+	for (i = 0; good && i < patch->edits; i++)
+	{
+		good = at <= size && size - at >= 8 && number(data + at + 4) <= size - at - 8;
+		if (good)
+			at += 8 + number(data + at + 4);
+	}
+	good = good && at == size;
+	free(data);
+	if (from)
+		file_close(from);
+	return good;
+}
+
+int recomp_good(const char *folder)
+{
+	static recomp one;
+	int i, good = load_recomp(&one, folder) == 1;
+
+	for (i = 0; good && i < one.patches; i++)
+		good = one.patch[i].jmp || one.patch[i].whole || whole_patch(&one.patch[i]);
+	return good;
 }
 
 /* ---------- finding the games */

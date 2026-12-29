@@ -16,6 +16,10 @@ works on normal folders n on `.cci` / `.iso`, no unpackin. a patched game is a c
 
 got a recomp for that game? then its a switch at the top of the list, n the patches go on top of it. dont matter which u put in first. **remove** on the recomp leaves the patches in, all patches off leaves the recomp in. two of em want the same bytes, or a patch counts on where the xbe ends: it says so n nothing changes
 
+## crystal edition
+
+[jays crystal edition](https://github.com/JayYardley/GTA-Vice-City-Crystal-Edition) for vice city is on the games list, not in here. widescreen n stuff for vice city still goes on top of it if they fit
+
 ## what it checks
 
 - a patch with a version code (the crc in a `.jmp`) only shows up if ur xbe is exactly that version

@@ -79,3 +79,10 @@ int newest_find(const char *answer, const char *name, const char *mine, char ver
 	}
 	return 0;
 }
+
+int newest_newer(const char *one, const char *two)
+{
+	int first = version_length(one), second = version_length(two);
+
+	return first && !one[first] && is_newer(one, first, two, two[second] ? 0 : second);
+}
