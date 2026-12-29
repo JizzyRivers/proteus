@@ -23,7 +23,7 @@ test/testgame on E:, so all of it can be tried without a real game. */
 #include <string.h>
 #include <windows.h>
 
-#define VERSION "0.7"
+#define VERSION "0.8"
 
 /* what it found the last time (cannot be written on a disc: then it looks every time) */
 #define FOUND_FILE "D:\\found.txt"
@@ -31,6 +31,7 @@ test/testgame on E:, so all of it can be tried without a real game. */
 #define TRIGGER 12000		/* of 32767 */
 #define PATCH_GAMES_FILE "D:\\patchgames.txt"
 /* it is there when the music is off */
+#define STOCK_FILE "D:\\resting.txt"
 #define MUTE_FILE "D:\\mute.txt"
 
 enum { HOLD_TO_STOP = 1000 };
@@ -342,6 +343,7 @@ static void look(int how)
 	stopped = 0;
 	give_and_wait();
 	now.recomps = recomps_load(list, RECOMPS, "D:\\recomps", &now.bad);
+	patches_with(list, now.recomps, "D:\\patches");
 	compare_versions(1);
 	i = how ? 0 : recomps_recall(list, now.recomps, installs, INSTALLS, FOUND_FILE, draw_progress);
 	now.found = i > 0 ? i : 0;
@@ -403,10 +405,12 @@ static void set_up(const char *title, const char *words)
 	recomp_install *install = &installs[now.chosen];
 	int is_new = install->state == INSTALL_RETAIL, error = recomp_build(list, install, draw_progress);
 
-	if (!error && is_new)
-		error = recomp_use(list, install, 1, draw_progress);
-
 	recomp_check(list, install, draw_progress);
+	if (!error && is_new && !install->on)
+	{
+		error = recomp_use(list, install, 1, draw_progress);
+		recomp_check(list, install, draw_progress);
+	}
 	if (error)
 		went(WENT_WRONG, "he got away", recomp_error(error));
 	else
@@ -476,7 +480,7 @@ static void switch_xbe(void)
 static void choose(int action)
 {
 	recomp_install *install = &installs[now.chosen];
-	int gone;
+	int gone, was;
 
 	switch (action)
 	{
@@ -490,10 +494,11 @@ static void choose(int action)
 	case SWITCH: switch_xbe(); break;
 	case REMOVE:
 		busy(0);
+		was = install->both;
 		gone = recomp_remove(list, install);
 		recomp_check(list, install, draw_progress);
 		went(gone ? WENT_WELL : WENT_WRONG, gone ? "removed" : "he got away",
-			gone ? "your game is as it was" : "could not remove it");
+			gone ? was ? "the patches are still in" : "your game is as it was" : "could not remove it");
 		break;
 	}
 	list_actions();
@@ -536,6 +541,53 @@ static void look_for_patches(int again)
 	now.row = 0;
 }
 
+/* Jay's whole collection. It replaces the one that was got before, and only when all of it is there */
+static void get_collection(void)
+{
+	static const char *const got_it = "D:\\patches\\new.tmp";
+	char words[sizeof(now.notice)];
+	int percent, count = 0;
+
+	now.sheet = 0;
+	snprintf(now.getting, sizeof(now.getting), "jays patches");
+	busy(0);
+	now.can_stop = 1;
+	folder_make("D:\\patches");
+	percent = linking_fetch(PATCHES_JAY, got_it);
+	snprintf(words, sizeof(words), "%s", percent < 0 ? "no network. is the cable in?" : "the network is busy, try again in a bit");
+	if (percent > 0)
+	{
+		while (linking_fetching(&percent, words, sizeof(words)))
+		{
+			if (draw_progress(percent, "from github"))
+				linking_stop();
+			Sleep(30);
+		}
+		if (!words[0] && !(count = patches_count(got_it)))
+			snprintf(words, sizeof(words), "it cant use that file, get it on a pc");
+		else if (!words[0] && !file_move(got_it, "D:\\patches\\" PATCHES_JAY_FILE))
+			snprintf(words, sizeof(words), "could not write it. is the drive full?");
+	}
+	file_delete(got_it);
+	now.can_stop = 0;
+	now.getting[0] = 0;
+	if (!words[0])
+	{
+		now.patches = 0;
+		look_for_patches(1);
+		snprintf(words, sizeof(words), "%d patches by jay n friends are in", count);
+		now.outcome = WENT_WELL;
+	}
+	else
+	{
+		now.screen = PATCH_LIST;
+		now.row = 0;
+		now.outcome = WENT_WRONG;
+	}
+	now.what = "";
+	snprintf(now.notice, sizeof(now.notice), "%s", words);
+}
+
 static void open_patches(void)
 {
 	int error;
@@ -560,14 +612,17 @@ static void open_patches(void)
 static int apply_patches(void)
 {
 	char why[sizeof(now.notice)];
-	int error, i, row = now.row, any = 0;
+	int error, i, row = now.row, any = 0, patched;
 
 	busy(0);
 	error = patches_apply(&sheet, why, sizeof(why), draw_progress);
-	for (i = 0; i < sheet.rows; i++)
+	for (i = patched = 0; i < sheet.rows; i++)
+	{
 		any |= sheet.row[i].parent < 0 && sheet.row[i].on;
+		patched |= sheet.row[i].parent < 0 && sheet.row[i].on && !sheet.row[i].base;
+	}
 	if (!error)
-		patch_games[now.chosen].on = any;
+		patch_games[now.chosen].on = patched;
 	/* the same game can be in the other list, with something else in use */
 	for (i = 0; i < kept_found; i++)
 		if (!strcmp(installs[i].folder, sheet.install.folder))
@@ -579,6 +634,118 @@ static int apply_patches(void)
 	snprintf(now.notice, sizeof(now.notice), "%s", why[0] ? why : error ? recomp_error(error)
 		: any ? "its in, ur dashboard starts it like that now" : "all out, ur game is as it was");
 	return !error;
+}
+
+/* ---------- everything out for a while, like for xcat, and in again */
+
+static void after_stock(int good, const char *title, const char *words)
+{
+	int i;
+
+	now.sheet = 0;
+	for (i = 0; i < now.found; i++)
+		recomp_check(list, &installs[i], draw_progress);
+	/* (the note is what says that patches are in) */
+	now.patches = 0;
+	now.getting[0] = 0;
+	now.resting = patches_resting(STOCK_FILE);
+	went(good ? WENT_WELL : WENT_WRONG, title, words);
+	now.screen = STOCK;
+}
+
+/* what recomp_check knows is in installs, the patched ones come from the other list */
+static void take_all(void)
+{
+	static patch_game one;
+	const recomp_install *install;
+	char words[sizeof(now.notice)];
+	int i, j, error, bad = 0, before = patches_resting(STOCK_FILE), found = now.found;
+	file try = file_create("D:\\resting.tmp");
+
+	/* (from a disc there is no place for the list) */
+	if (!try || !file_close(try))
+	{
+		went(WENT_WRONG, "he got away", "proteus has to be on the hard drive for this");
+		now.screen = STOCK;
+		return;
+	}
+	file_delete("D:\\resting.tmp");
+	kept_found = found;
+	look_for_patches(0);
+	now.found = found;
+	snprintf(now.getting, sizeof(now.getting), "back to stock");
+	busy(0);
+	now.resting = -1;
+	for (i = 0; i < now.patch_games; i++)
+		if (patch_games[i].on)
+			bad += patches_rest(&patch_games[i], &sheet, STOCK_FILE, draw_progress) != RECOMP_OK;
+	for (i = 0; i < found; i++)
+	{
+		install = &installs[i];
+		if (install->patch < 0)
+			continue;
+		for (j = 0; j < now.patch_games && !(patch_games[j].on && !strcmp(patch_games[j].folder, install->folder)
+			&& !strcmp(patch_games[j].image, install->image)); j++)
+			;
+		if (j < now.patch_games)
+			continue;
+		memset(&one, 0, sizeof(one));
+		one.title = list[install->recomp].patch[install->patch].title;
+		snprintf(one.name, sizeof(one.name), "%s", list[install->recomp].name);
+		strcpy(one.folder, install->folder);
+		strcpy(one.image, install->image);
+		error = patches_rest(&one, &sheet, STOCK_FILE, draw_progress);
+		bad += error != RECOMP_OK;
+	}
+	for (i = 0; i < now.patch_games; i++)
+		patch_games[i].on = 0;
+	i = patches_resting(STOCK_FILE);
+	if (bad)
+		snprintf(words, sizeof(words), "%d of em did not work, do it again before u run xcat", bad);
+	else if (!i)
+		snprintf(words, sizeof(words), "theres nothing in any of em, ur good");
+	else
+		snprintf(words, sizeof(words), "%d game%s stock, byte for byte. A puts em back", i, i == 1 ? " is" : "s are");
+	after_stock(!bad, bad ? "not all of em" : before == i && !i ? "stock already" : "all stock", words);
+}
+
+static void put_all_back(void)
+{
+	char words[sizeof(now.notice)];
+	int done, left;
+
+	if (!now.patches)
+	{
+		kept_found = now.found;
+		look_for_patches(0);
+		now.found = kept_found;
+	}
+	snprintf(now.getting, sizeof(now.getting), "all back in");
+	busy(0);
+	now.resting = -1;
+	done = patches_awake(&sheet, STOCK_FILE, &left, draw_progress);
+	if (left)
+		snprintf(words, sizeof(words), "%d in, %d did not work. is the game n its patch still there?", done, left);
+	else
+		snprintf(words, sizeof(words), "%d game%s like u had em", done, done == 1 ? " is" : "s are");
+	after_stock(!left, left ? "not all of em" : "back in", words);
+}
+
+static void press_stock(int button)
+{
+	int resting = now.resting;
+
+	if (button == SDL_CONTROLLER_BUTTON_A && resting)
+		put_all_back();
+	else if (button == SDL_CONTROLLER_BUTTON_A || (button == SDL_CONTROLLER_BUTTON_X && now.outcome == WENT_WRONG))
+		take_all();
+	else if (button == SDL_CONTROLLER_BUTTON_B)
+	{
+		now.screen = GAMES;
+		now.outcome = NOTHING;
+		now.row = 0;
+		count_room(1);
+	}
 }
 
 /* a file for the patch on this row */
@@ -744,16 +911,7 @@ static void press_patches(int button)
 		if (now.screen == PATCH_LIST && rows)
 			open_patches();
 		else if (rows)
-		{
-			patch_row *one = &sheet.row[now.row];
-
-			if (one->out)
-				break;
-			one->on = !one->on;
-			if (one->on && one->parent >= 0)
-				sheet.row[one->parent].on = 1;
-			sheet.changed = 1;
-		}
+			patches_turn(&sheet, now.row);
 		break;
 	case SDL_CONTROLLER_BUTTON_X:
 		if (now.screen == PATCH_LIST)
@@ -762,7 +920,9 @@ static void press_patches(int button)
 			apply_patches();
 		break;
 	case SDL_CONTROLLER_BUTTON_RIGHTSHOULDER:
-		if (now.screen == PATCHES && rows && sheet.row[now.row].link[0])
+		if (now.screen == PATCH_LIST)
+			get_collection();
+		else if (now.screen == PATCHES && rows && sheet.row[now.row].link[0])
 			get_file();
 		break;
 	case SDL_CONTROLLER_BUTTON_START:
@@ -773,7 +933,8 @@ static void press_patches(int button)
 		}
 		else if (now.screen == PATCHES && (!sheet.changed || apply_patches()))
 		{
-			recomp_xbe_path(&sheet.custom, &sheet.install, sheet.install.on, path);
+			/* (what is in use is always called that) */
+			snprintf(path, sizeof(path), "%s\\default.xbe", sheet.install.folder);
 			/* (an image without the xbe that starts it) */
 			if (file_exists(path))
 				start_xbe(path);
@@ -821,6 +982,11 @@ static void press(int button)
 		press_account(button);
 		return;
 	}
+	if (now.screen == STOCK && button != SDL_CONTROLLER_BUTTON_BACK)
+	{
+		press_stock(button);
+		return;
+	}
 	if (now.screen == FEATURES && button != SDL_CONTROLLER_BUTTON_BACK)
 	{
 		if (button == SDL_CONTROLLER_BUTTON_B)
@@ -847,6 +1013,13 @@ static void press(int button)
 			look(now.found ? 1 : 2);
 		else if (now.screen == GAME && (mine->features || mine->nexts))
 			now.screen = FEATURES;
+		break;
+	case SDL_CONTROLLER_BUTTON_START:
+		if (now.screen == GAMES)
+		{
+			now.outcome = NOTHING;
+			now.screen = STOCK;
+		}
 		break;
 	/* (SDL's name for the white one) */
 	case SDL_CONTROLLER_BUTTON_LEFTSHOULDER: if (now.screen == GAMES) now.screen = ACCOUNT; break;
@@ -956,6 +1129,7 @@ int main(void)
 	}
 	now.big_memory = memory_pages() > 0x4000;
 	now.muted = file_exists(MUTE_FILE);
+	now.resting = patches_resting(STOCK_FILE);
 	sound_start(now.muted);
 	lock = SDL_CreateMutex();
 	now.screen = LOOKING;

@@ -26,7 +26,8 @@ next = the pal version
 | `play` | what ur version is called, shows up as "play TimeSplitters DX". 22 letters fit |
 | `version` | numbers n dots, like `10` or `0.5`. proteus tells people when the store knows a higher one for the same `play` |
 | `file` | the xbe it makes next to `default.xbe`. letters, numbers, `. _ -`, ends in `.xbe`, 38 max. never `default.xbe` or `default-original.xbe`. **pick a name the game doesnt already use, it gets overwritten** |
-| `patch` | one per retail version of the game, up to 8 |
+| `patch` | one per retail version of the game, up to 8. a `.rcp`, or somebodys `.jmp` with a version code in it |
+| `instead` | words that are in the notes of a patch thats the same thing as this, like `Crystal Edition`. then that patch dont show up a second time in the patches |
 | `feature` | one thing thats in it, up to 6 of these. X on the games page shows them. about 34 letters fit |
 | `next` | one thing ur working on, up to 4. only put stuff here ur really gonna do |
 
@@ -45,6 +46,10 @@ sha256 = <sha-256 of myrecomp.xbe>
 ```
 
 `title` is the title id of the retail game, any region or version of it counts. it gets copied into the game folder as `file`. only for xbes ur allowed to share, n put the licence n a link to the source in the folder too if it needs that
+
+## a big `.jmp` as a version
+
+some patches are more like a whole new version of the game. put the `.jmp` in the folder like it is n say `patch = that.jmp`, then its on the games list with a name n all that. it needs the crc of the retail xbe in it. ask whoever made it before u share it like that
 
 ## what ur xbe has to do
 

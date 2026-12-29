@@ -21,6 +21,13 @@ static int patches(int count, char **words)
 	char why[100];
 	int i, j, found, error;
 
+	/* PATCHES_RECOMPS: the recomps folder, for both together */
+	if (getenv("PATCHES_RECOMPS"))
+	{
+		static recomp list[RECOMPS];
+
+		patches_with(list, recomps_load(list, RECOMPS, getenv("PATCHES_RECOMPS"), &i), words[2]);
+	}
 	printf("patches %d\n", patches_load(words[2], 0));
 	found = getenv("PATCHES_LIST") ? patches_recall(games, PATCH_GAMES, getenv("PATCHES_LIST")) : -1;
 	if (found >= 0)
@@ -34,6 +41,20 @@ static int patches(int count, char **words)
 	}
 	for (i = 0; i < found; i++)
 		printf("%08X|%s|%d|%s|%s\n", (unsigned)games[i].title, games[i].name, games[i].on, games[i].folder, games[i].image);
+	/* rest <list>, awake <list> */
+	if (count == 6 && !strcmp(words[4], "rest"))
+	{
+		for (i = 0; i < found; i++)
+			printf("rest %d\n", patches_rest(&games[i], &sheet, words[5], 0));
+		printf("resting %d\n", patches_resting(words[5]));
+		return 0;
+	}
+	if (count == 6 && !strcmp(words[4], "awake"))
+	{
+		i = patches_awake(&sheet, words[5], &j, 0);
+		printf("awake %d left %d resting %d\n", i, j, patches_resting(words[5]));
+		return 0;
+	}
 	if (count < 5 || atoi(words[4]) >= found)
 		return 0;
 	error = patches_open(&games[atoi(words[4])], &sheet, 0);
@@ -56,8 +77,8 @@ static int patches(int count, char **words)
 		if (j || count < 6 || error)
 			return 0;
 		for (i = 0; words[5][i] && i < sheet.fit; i++)
-			if (words[5][i] != '-')
-				sheet.row[i].on = words[5][i] == '1';
+			if (words[5][i] != '-' && sheet.row[i].on != (words[5][i] == '1'))
+				patches_turn(&sheet, i);
 		error = patches_apply(&sheet, why, sizeof(why), 0);
 		if (why[0])
 			printf("%s\n", why);
@@ -124,6 +145,8 @@ int main(int count, char **words)
 		return 2;
 	recomps = recomps_load(list, RECOMPS, words[1], &bad);
 	printf("recomps %d bad %d\n", recomps, bad);
+	if (getenv("PATCHES_FOLDER"))
+		patches_with(list, recomps, getenv("PATCHES_FOLDER"));
 	/* RECOMP_LIST: the file with what it found the last time */
 	found = getenv("RECOMP_LIST") ? recomps_recall(list, recomps, installs, INSTALLS,
 		getenv("RECOMP_LIST"), 0) : -1;
@@ -149,13 +172,14 @@ int main(int count, char **words)
 		if (count > 3 && !strcmp(words[3], "build"))
 		{
 			error = recomp_build(list, &installs[i], 0);
-			printf("build %d %s\n", error, states[recomp_check(list, &installs[i], 0)]);
+			printf("build %d %s", error, states[recomp_check(list, &installs[i], 0)]);
+			printf("%s%s\n", installs[i].both ? " both" : "", error == RECOMP_CLASH ? recomp_error(error) : "");
 		}
 		else if (count > 3 && (!strcmp(words[3], "on") || !strcmp(words[3], "off")))
 		{
 			error = recomp_use(list, &installs[i], words[3][1] == 'n', 0);
 			recomp_check(list, &installs[i], 0);
-			printf("%s %d %s%s\n", words[3], error, states[installs[i].state], installs[i].on ? " on" : "");
+			printf("%s %d %s%s%s\n", words[3], error, states[installs[i].state], installs[i].on ? " on" : "", installs[i].both ? " both" : "");
 		}
 		else if (count > 4 && !strcmp(words[3], "unpack"))
 		{

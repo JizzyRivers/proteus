@@ -11,7 +11,7 @@ going on. test/preview.c makes pictures of them on a pc. */
 #include "patches.h"
 #include "recomp.h"
 
-enum { LOOKING, GAMES, GAME, WORKING, ACCOUNT, FEATURES, PATCH_LIST, PATCHES, PICK, BROWSE };
+enum { LOOKING, GAMES, GAME, WORKING, ACCOUNT, FEATURES, PATCH_LIST, PATCHES, PICK, BROWSE, STOCK };
 enum { UNPACK, SET_UP, PLAY_CUSTOM, PLAY_RETAIL, SWITCH, REMOVE, ACTIONS };
 /* how the last thing it did went: he shows it */
 enum { NOTHING, WENT_WELL, WENT_WRONG };
@@ -34,6 +34,7 @@ typedef struct
 	char room[24];			/* on the drive of the game */
 	/* patches from other people: how many there are, the games they are for, and
 	the one that is open */
+	int resting;			/* games that everything was taken out of for a while */
 	int patches, patch_games, big_memory;
 	const patch_game *patch_game;
 	const patch_sheet *sheet;

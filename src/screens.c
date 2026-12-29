@@ -387,7 +387,8 @@ static void draw_home(void)
 	if (v->bad)
 		bad_ones(366);
 	else
-		text(LEFT, 366, FACE_TEXT, QUIET, "1 game found");
+		text_fit(LEFT, 366, ROOM, FACE_TEXT, 3, v->resting ? AMBER : QUIET, v->resting ? "all stock now. START puts em back"
+			: "1 game found. START: back to stock");
 	finish(home_buttons, 4);
 }
 
@@ -439,7 +440,10 @@ static void draw_list(void)
 			snprintf(line, sizeof(line), "%s %s, %s", mine->play, mine->version, state_words(install));
 		text_fit(LEFT, 364, ROOM, FACE_TEXT, 3, mine->newest[0] ? AMBER : FOAM, line);
 	}
-	folder(387, install->folder, 1);
+	if (v->resting)
+		text_fit(LEFT, 387, ROOM, FACE_TEXT, 3, AMBER, "all stock now. START puts em back");
+	else
+		folder(387, install->folder, 1);
 	finish(home_buttons, 4);
 }
 
@@ -550,6 +554,7 @@ static void draw_game(void)
 	else
 		text_fit(LEFT, y, ROOM, FACE_QUIET, 2, QUIET, install->state == INSTALL_PACKED ? "your image stays as it is"
 			: install->state != INSTALL_READY ? "your original is kept, you can switch back"
+			: install->both ? install->on ? "on, with patches. BLACK on the list has em" : "off, n so are its patches"
 			: install->on ? "on: your dashboard starts it" : "off: your dashboard starts the original");
 	finish(list, mine->features || mine->nexts ? 4 : 3);
 }
@@ -585,7 +590,7 @@ static void draw_features(void)
 static void draw_working(void)
 {
 	static const button list[] = { { "B", "hold it to stop" } };
-	const char *name = v->sheet ? v->sheet->custom.name : v->list[v->installs[v->chosen].recomp].name;
+	const char *name = v->sheet ? v->sheet->custom.name : v->getting[0] ? v->getting : v->list[v->installs[v->chosen].recomp].name;
 	const proteus *shape = him(v->unpacking ? screen_shape(v->percent) : BOAR);
 	uint32_t ground = proteus_ground(shape);
 	float phase = (clock_now % 62832) * 0.002f, grip = v->grip;
@@ -607,7 +612,7 @@ static void draw_working(void)
 	text_fit(LEFT, 150, ROOM, FACE_NAME, 4, FOAM, name);
 	snprintf(line, sizeof(line), "%d%%", percent);
 	text(LEFT, 252, FACE_NUMBER, ground, line);
-	text_right(336, 252, FACE_ACTION, FOAM, v->getting[0] ? "getting it" : v->unpacking ? "unpacking" : "setting up");
+	text_right(336, 252, FACE_ACTION, FOAM, v->getting[0] ? v->resting < 0 ? "working on it" : "getting it" : v->unpacking ? "unpacking" : "setting up");
 	text_fit(LEFT, 322, ROOM, FACE_TEXT, 3, FOAM, v->what);
 	if (v->unpacking)
 		text_fit(LEFT, 352, ROOM, FACE_QUIET, 2, QUIET, "this takes some minutes, but only once");
@@ -689,13 +694,18 @@ static void draw_account(void)
 
 static void draw_no_patches(void)
 {
-	static const button list[] = { { "B", "back" }, { "X", "search" } };
+	static const button list[] = { { "B", "back" }, { "BLACK", "get em" }, { "X", "search" } };
 	const proteus *shape = him(TREE);
 	char line[80];
 
 	picture(shape, -4, 3, 0, 0);
 	beard(shape);
-	if (v->patches)
+	if (v->outcome == WENT_WRONG)
+	{
+		text(LEFT, 176, FACE_BIG, AMBER, "he got away");
+		sentence(206, v->notice);
+	}
+	else if (v->patches)
 	{
 		text(LEFT, 176, FACE_BIG, AMBER, "no games for em");
 		snprintf(line, sizeof(line), "%d patch%s in here, but none is for a game on this xbox", v->patches, v->patches == 1 ? "" : "es");
@@ -705,14 +715,14 @@ static void draw_no_patches(void)
 	{
 		text(LEFT, 176, FACE_BIG, AMBER, "no patches yet");
 		text_fit(LEFT, 206, ROOM, FACE_TEXT, 3, FOAM, "720p, widescreen n other stuff people");
-		text_fit(LEFT, 228, ROOM, FACE_TEXT, 3, FOAM, "made for ur games. on a pc go to");
-		text_fit(LEFT, 252, ROOM, FACE_TEXT, 3, AMBER, "github.com/JayYardley/");
-		text_fit(LEFT, 272, ROOM, FACE_TEXT, 3, AMBER, "Xbox-Magic-Patches-by-Jay");
-		text_fit(LEFT, 296, ROOM, FACE_TEXT, 3, FOAM, "get it as a zip n put that zip in the");
-		text_fit(LEFT, 318, ROOM, FACE_TEXT, 3, FOAM, "patches folder next to proteus.");
-		text_fit(LEFT, 340, ROOM, FACE_TEXT, 3, FOAM, "dont unpack it");
+		text_fit(LEFT, 228, ROOM, FACE_TEXT, 3, FOAM, "made for ur games. BLACK gets jays");
+		text_fit(LEFT, 250, ROOM, FACE_TEXT, 3, FOAM, "whole collection, cable in. or do it");
+		text_fit(LEFT, 272, ROOM, FACE_TEXT, 3, FOAM, "urself: put the zip from");
+		text_fit(LEFT, 294, ROOM, FACE_TEXT, 3, AMBER, "github.com/JayYardley/");
+		text_fit(LEFT, 314, ROOM, FACE_TEXT, 3, AMBER, "Xbox-Magic-Patches-by-Jay");
+		text_fit(LEFT, 336, ROOM, FACE_TEXT, 3, FOAM, "in the patches folder, dont unpack it");
 	}
-	finish(list, 2);
+	finish(list, 3);
 }
 
 /* rows of a list with a slot that goes along: one is called for each, twice */
@@ -741,14 +751,14 @@ static void patch_game_row(int row, int y, uint32_t color, uint32_t mark)
 {
 	const patch_game *one = &v->patch_game[row];
 
-	text_fit(LEFT, y, ROOM - (one->on ? 60 : 0), FACE_ROW, 4, color, one->name);
+	text_fit(LEFT, y, ROOM - (one->on ? 72 : 0), FACE_ROW, 4, color, one->name);
 	if (one->on)
 		text_right(MENU, y, FACE_STATE, mark, "patched");
 }
 
 static void draw_patch_list(void)
 {
-	static const button list[] = { { "A", "open" }, { "B", "back" }, { "X", "search" } };
+	static const button list[] = { { "A", "open" }, { "B", "back" }, { "BLACK", "get jays" }, { "X", "search" } };
 	const proteus *shape = him(SERPENT);
 	char line[80];
 
@@ -761,9 +771,9 @@ static void draw_patch_list(void)
 	draw_rows(v->patch_games, PATCH_LIST, shape, patch_game_row);
 	rule(340);
 	snprintf(line, sizeof(line), "%d of %d. hold L or R to go fast", v->row + 1, v->patch_games);
-	text_fit(LEFT, 364, ROOM, FACE_TEXT, 3, FOAM, line);
+	text_fit(LEFT, 364, ROOM, FACE_TEXT, 3, v->outcome ? AMBER : FOAM, v->outcome ? v->notice : line);
 	folder(387, v->patch_game[v->row].folder, 1);
-	finish(list, 3);
+	finish(list, 4);
 }
 
 static void patch_row_draw(int row, int y, uint32_t color, uint32_t mark)
@@ -896,6 +906,40 @@ static void draw_browse(void)
 	finish(list, at->inside || at->path[0] ? 3 : 2);
 }
 
+/* everything out of every game for a while, and in again */
+static void draw_stock(void)
+{
+	static const button take[] = { { "A", "take em out" }, { "B", "back" } };
+	static const button put[] = { { "A", "put em back" }, { "B", "back" } };
+	static const button both[] = { { "A", "put em back" }, { "X", "take em out" }, { "B", "back" } };
+	const proteus *shape = him(v->outcome == WENT_WRONG ? TREE : WATER);
+	char line[80];
+
+	picture(shape, -4, 2, 0, 0);
+	beard(shape);
+	text(LEFT, 176, FACE_BIG, AMBER, v->outcome ? v->title : v->resting ? "all stock now" : "back to stock");
+	if (v->outcome)
+		sentence(206, v->notice);
+	else if (v->resting)
+	{
+		snprintf(line, sizeof(line), "%d game%s had stuff in, its on a list. put it all back in now?", v->resting, v->resting == 1 ? "" : "s");
+		sentence(206, line);
+	}
+	else
+	{
+		text_fit(LEFT, 206, ROOM, FACE_TEXT, 3, FOAM, "takes every patch n custom version");
+		text_fit(LEFT, 228, ROOM, FACE_TEXT, 3, FOAM, "out for now. ur games are byte for");
+		text_fit(LEFT, 250, ROOM, FACE_TEXT, 3, FOAM, "byte what they were.");
+		text_fit(LEFT, 278, ROOM, FACE_TEXT, 3, AMBER, "do it before u run xcat, so it only");
+		text_fit(LEFT, 300, ROOM, FACE_TEXT, 3, AMBER, "gets the real ones. after that START");
+		text_fit(LEFT, 322, ROOM, FACE_TEXT, 3, AMBER, "again puts it all back in");
+	}
+	if (!v->resting)
+		finish(take, 2);
+	else
+		finish(v->outcome == WENT_WRONG ? both : put, v->outcome == WENT_WRONG ? 3 : 2);
+}
+
 void screen_draw(const view *what, uint32_t now)
 {
 	static int made;
@@ -924,5 +968,6 @@ void screen_draw(const view *what, uint32_t now)
 	case PATCHES: draw_patches(); break;
 	case PICK: draw_pick(); break;
 	case BROWSE: draw_browse(); break;
+	case STOCK: draw_stock(); break;
 	}
 }

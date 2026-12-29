@@ -531,6 +531,195 @@ class Launcher(unittest.TestCase):
                     self.assertEqual(self.files(), ['default.xbe'])
                     self.assertEqual(self.content('default.xbe'), self.game)
 
+    # ---------- patches and a recomp together
+
+    def both(self):
+        """a recomp, and patches that touch other places of the game than it does"""
+        self.two_patches()
+        name, data = self.jmp([('at', '15F90:01020304')], zlib.crc32(self.game))
+        wide = self.jmp([('one', *self.swap(5000, 12)), ('two', *self.swap(70000, 9, 2))], kind='Widescreen')
+        self.put_patches((name, data), wide)
+        self.env = {'PATCHES_RECOMPS': str(self.recomps), 'PATCHES_FOLDER': str(self.root / 'patches')}
+        for at, length in ((5000, 12), (70000, 9), (90000, 4)):
+            self.custom[at:at + length] = self.game[at:at + length]
+        self.put_recomp([make_patch.make(self.game, self.custom)])
+        self.together = bytearray(self.custom)
+        for at, length in ((5000, 12), (70000, 9), (90000, 4)):
+            self.together[at:at + length] = self.patched[at:at + length]
+
+    def assertUsed(self, data, packed):
+        if packed:
+            self.assertInside(data)
+        else:
+            self.assertEqual(self.content('default.xbe'), data)
+
+    def test_together_in_either_order(self):
+        for packed in (False, True):
+            with self.subTest(packed=packed):
+                if packed:
+                    self.pack()
+                self.both()
+                before = self.tree(self.folder)
+                # the recomp first
+                self.run_cli('build', **self.env)
+                self.assertEqual(self.run_cli('on', **self.env)[2], 'on 0 ready on')
+                lines = self.patches('0', **self.env)
+                self.assertRegex(lines[2], 'rows 3 .* changed 0')
+                self.assertEqual(lines[3], '[x] Online co-op||ur patches go on top of it')
+                self.assertIn('after 0', self.patches('0', '-11', **self.env)[6])
+                self.assertUsed(self.together, packed)
+                self.assertEqual(self.run_cli('on', **self.env)[2], 'on 0 ready on both')
+                self.assertRegex(self.patches('0', **self.env)[2], 'state 3 on 1 changed 0')
+                # the recomp out, the patches stay
+                self.assertEqual(self.run_cli('remove', **self.env)[2], 'remove 1 retail')
+                alone = bytearray(self.patched[:len(self.game)])
+                self.assertUsed(alone, packed)
+                # and in again, now it is the last
+                self.assertEqual(self.run_cli('build', **self.env)[2], 'build 0 ready both')
+                self.assertUsed(self.together, packed)
+                # off and on
+                self.assertEqual(self.run_cli('off', **self.env)[2], 'off 0 ready both')
+                self.assertUsed(self.game, packed)
+                self.assertEqual(self.run_cli('on', **self.env)[2], 'on 0 ready on both')
+                self.assertUsed(self.together, packed)
+                # one patch less, no patches, nothing
+                self.patches('0', '-01', **self.env)
+                self.patches('0', '-00', **self.env)
+                self.assertUsed(self.custom, packed)
+                self.assertEqual(self.run_cli('on', **self.env)[2], 'on 0 ready on')
+                self.assertRegex(self.patches('0', '0--', **self.env)[6], 'after 0 .* changed 0')
+                after = self.tree(self.folder)
+                self.assertEqual({name: data[:len(before[name])] for name, data in after.items()}, before)
+
+    def test_rest_and_awake(self):
+        """everything out before xcat, and all of it in again"""
+        for packed in (False, True):
+            with self.subTest(packed=packed):
+                if packed:
+                    self.pack()
+                self.both()
+                sleep = str(self.root / 'resting.txt')
+                stock = self.tree(self.folder)
+                same = lambda now: {name: data[:len(stock[name])] if packed and name in stock else data for name, data in now.items()} == stock
+                self.assertEqual(self.patches('rest', sleep, **self.env)[2:], ['rest 0', 'resting 0'])
+                self.assertEqual(self.tree(self.folder), stock)
+                for how, switches in (('on', None), ('off', None), ('on', '-11'), ('on', '-01')):
+                    self.run_cli('build', **self.env)
+                    self.run_cli(how, **self.env)
+                    if switches:
+                        self.patches('0', switches, **self.env)
+                    mine = self.tree(self.folder)
+                    self.assertFalse(same(mine))
+                    self.assertEqual(self.patches('rest', sleep, **self.env)[2:], ['rest 0', 'resting 1'])
+                    self.assertTrue(same(self.tree(self.folder)))
+                    # again changes nothing, and loses nothing
+                    self.assertEqual(self.patches('rest', sleep, **self.env)[2:], ['rest 0', 'resting 1'])
+                    self.assertEqual(self.patches('awake', sleep, **self.env)[2:], ['awake 1 left 0 resting 0'])
+                    self.assertFalse(Path(sleep).exists())
+                    self.assertEqual(self.tree(self.folder), mine)
+                    self.patches('0', '000', **self.env)
+                    self.run_cli('remove', **self.env)
+                # its patches are gone: it stays in the list
+                self.patches('0', '011', **self.env)
+                self.patches('rest', sleep, **self.env)
+                kept = self.root / 'kept.zip'
+                shutil.move(self.root / 'patches' / 'some.zip', kept)
+                self.assertEqual(self.patches('awake', sleep, **self.env)[-1], 'awake 0 left 1 resting 1')
+                self.assertTrue(same(self.tree(self.folder)))
+                shutil.move(kept, self.root / 'patches' / 'some.zip')
+                self.assertEqual(self.patches('awake', sleep, **self.env)[-1], 'awake 1 left 0 resting 0')
+                self.patches('0', '000', **self.env)
+
+    def test_together_and_a_new_version_of_the_recomp(self):
+        self.both()
+        self.patches('0', '111', **self.env)
+        self.custom[-20:] = bytes(20)
+        self.together[-20:] = bytes(20)
+        self.put_recomp([make_patch.make(self.game, self.custom)], version='2')
+        self.assertRegex(self.run_cli(**self.env)[1], '^old')
+        self.assertRegex(self.patches('0', **self.env)[2], 'changed 1')
+        self.assertEqual(self.run_cli('build', **self.env)[2], 'build 0 ready both')
+        self.assertUsed(self.together, False)
+
+    def test_together_when_they_want_the_same_bytes(self):
+        self.both()
+        self.custom[90000:90004] = b'\7\7\7\7'
+        self.put_recomp([make_patch.make(self.game, self.custom)])
+        self.patches('0', '010', **self.env)
+        before = self.tree(self.folder)
+        self.assertEqual(self.run_cli('build', **self.env)[2], 'build 100 retailOnline co-op and 720p do not go together')
+        self.assertEqual(self.tree(self.folder), before)
+        # one that counts on where the game ends does not either
+        self.put_patches(self.jmp([('end', 'APPEND:' + b'the end'.hex())], zlib.crc32(self.game)))
+        self.patches('0', '00', **self.env)
+        self.assertIn('Online co-op and 720p do not go together', self.patches('0', '11', **self.env))
+
+    def test_together_without_the_patches_folder(self):
+        """never quietly drops what is in the game"""
+        self.both()
+        self.patches('0', '011', **self.env)
+        shutil.rmtree(self.root / 'patches')
+        (self.root / 'patches').mkdir()
+        before = self.tree(self.folder)
+        self.assertEqual(self.run_cli('build', **self.env)[2], 'build 103 retail'.replace('103', str(self.NO_PATCHES)))
+        self.assertEqual(self.tree(self.folder), before)
+
+    NO_PATCHES = 9
+
+    def test_somebodys_patch_as_a_version(self):
+        """like Crystal Edition: a .jmp is all there is, and it is listed as a version of the game"""
+        for packed in (False, True):
+            with self.subTest(packed=packed):
+                if packed:
+                    self.pack()
+                shutil.rmtree(self.recomps, ignore_errors=True)
+                self.patched = bytearray(self.game)
+                self.patched[90000:90004] = b'\1\2\3\4'
+                self.patched += b'the end'
+                name, data = self.jmp([('at', '15F90:01020304'), ('end', 'APPEND:' + b'the end'.hex())],
+                                      zlib.crc32(self.game), notes='Crystal Edition 1.05 for it.')
+                self.put_recomp([], play='Crystal Edition', file='crystal.xbe', instead='crystal edition', patch='c.jmp')
+                (self.recomps / 'test' / 'c.jmp').write_bytes(data)
+                wide = self.jmp([('one', *self.swap(5000, 12))], kind='Widescreen')
+                top = bytearray(self.patched)
+                self.patched[5000:5012] = self.game[5000:5012]
+                self.put_patches((name, data), wide)
+                env = {'PATCHES_RECOMPS': str(self.recomps), 'PATCHES_FOLDER': str(self.root / 'patches')}
+                before = self.tree(self.folder)
+                self.assertRegex(self.run_cli(**env)[1], '^retail')
+                self.assertEqual(self.run_cli('build', **env)[2], 'build 0 ready')
+                self.assertEqual(self.run_cli('on', **env)[2], 'on 0 ready on')
+                self.assertUsed(self.patched, packed)
+                lines = self.patches('0', '-1', **env)
+                self.assertEqual(lines[3:5], ['[x] Crystal Edition||ur patches go on top of it', '[ ] Widescreen|somebody|a note'])
+                self.assertUsed(top, packed)
+                self.assertEqual(self.run_cli('remove', **env)[2], 'remove 1 retail')
+                self.patches('0', '00', **env)
+                after = self.tree(self.folder)
+                self.assertEqual({name: data[:len(before[name])] for name, data in after.items()}, before)
+        # not for another version of the game
+        other = xbe(300_000, 7)
+        self.put_game(self.drive / 'Games' / 'Other', other)
+        self.assertTrue(any(line.startswith('unknown') and line.endswith('Other') for line in self.run_cli(**env)))
+
+    def test_a_version_with_another_title_id(self):
+        """the double pack's Crystal Edition calls itself the other Vice City"""
+        self.both()
+        struct.pack_into('<I', self.custom, CERTIFICATE + 8, TITLE + 1)
+        struct.pack_into('<I', self.together, CERTIFICATE + 8, TITLE + 1)
+        self.put_recomp([make_patch.make(self.game, self.custom)])
+        self.run_cli('build', **self.env)
+        self.run_cli('on', **self.env)
+        self.assertRegex(self.patches(**self.env)[1], f'^{TITLE:08X}')
+        self.patches('0', '-11', **self.env)
+        self.assertUsed(self.together, False)
+
+    def test_the_collection_goes_before_an_older_copy(self):
+        self.two_patches()
+        folder = self.root / 'patches'
+        shutil.copy(folder / 'some.zip', folder / 'jays-magic-patches.zip')
+        self.assertEqual(self.patches()[0], 'patches 2')
+
     def test_patches_that_do_not_fit(self):
         self.patched = bytearray(self.game)
         good = self.swap(5000, 12)

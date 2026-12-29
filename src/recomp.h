@@ -26,6 +26,10 @@ typedef struct
 	const uint8_t *data;	/* the complete xbe is here, not in a file (patches.h) */
 	const char *files;	/* a folder with more that goes in the image with it, or 0 */
 	const char *over;	/* and one with files that go before those: image_grow */
+	/* path is somebody's .jmp: for the xbe with one of these codes. What it makes is only known once it was
+	put in one, and that was the one with the code made_of */
+	int jmp, crcs;
+	uint32_t crc[8], made_of;
 	char path[PATH_SIZE];
 } recomp_patch;
 
@@ -36,6 +40,7 @@ typedef struct
 	char feature[RECOMP_FEATURES][RECOMP_LINE], next[RECOMP_NEXT][RECOMP_LINE];
 	int features, nexts;
 	char newest[RECOMP_VERSION];	/* the one that is out, "" when this is it. Not from recomp.ini */
+	char instead[32];	/* words in the notes of patches that are the same thing: patches.c leaves those out */
 	int patches;
 	recomp_patch patch[RECOMP_PATCHES];
 } recomp;
@@ -59,11 +64,15 @@ typedef struct
 	int away;		/* a custom version is default.xbe now, the player's own one has RECOMP_ORIGINAL for a name
 					(or is still in the image) */
 	int on;			/* and it is this recomp's */
+	int both;		/* it is there with patches on top of it: then its xbe is PATCHES_XBE */
+	int patched;	/* default.xbe is that one now, with or without this recomp */
 } recomp_install;
 
 /* while a custom version is default.xbe. The note says which one it is */
 #define RECOMP_ORIGINAL "default-original.xbe"
 #define RECOMP_NOTE "default-original.txt"
+/* patches.c: the name of its xbe while it is not in use */
+#define PATCHES_XBE "patched.xbe"
 
 enum
 {
@@ -75,7 +84,9 @@ enum
 	RECOMP_BAD_IMAGE,
 	RECOMP_STOPPED,
 	RECOMP_IN_THE_WAY,
-	RECOMP_NO_MEMORY
+	RECOMP_NO_MEMORY,
+	RECOMP_NO_PATCHES,		/* what is on top of it is not in the patches folder any more */
+	RECOMP_CLASH = 100		/* patches_why() */
 };
 
 /* reads every <folder>/<name>/recomp.ini; how many were good. Ones it cannot
@@ -103,7 +114,8 @@ int recomps_tidy(recomp_install *installs, int found);
 int recomp_check(const recomp *list, recomp_install *install, progress_call progress);
 
 /* makes the custom xbe. Whatever goes wrong, the one that was there is still
-there, and nothing half done is left over */
+there, and nothing half done is left over. When there are patches in the game they stay in:
+it is made again with this below them. Do recomp_check after it, that can be in use already */
 int recomp_build(const recomp *list, const recomp_install *install, progress_call progress);
 
 /* unpacks a packed one: *install is the new folder then. where is a folder like
@@ -118,7 +130,7 @@ bytes of an image. Do
 recomp_check after it */
 int recomp_use(const recomp *list, const recomp_install *install, int custom, progress_call progress);
 
-/* the player's own is default.xbe again after it */
+/* the player's own is default.xbe again after it, or with patches on top the player's own with those */
 int recomp_remove(const recomp *list, const recomp_install *install);
 
 /* the xbe to start: the custom one or the player's own. For an image it is the
@@ -135,6 +147,9 @@ uint32_t recomp_title(const char *folder, const char *image_file);
 0 for default.xbe, or another file next to it, in an image the one the game came with */
 int recomp_own(const recomp_install *install, const char *name, uint32_t more, uint8_t **data, uint32_t *size,
 	uint32_t *room, progress_call progress);
+
+/* the pieces a .rcp puts in, in order: for patches.c, that has the game in memory */
+int recomp_pieces(const recomp_patch *patch, void *with, int (*put)(void *with, uint32_t at, const uint8_t *data, uint32_t length));
 
 const char *recomp_error(int error);
 

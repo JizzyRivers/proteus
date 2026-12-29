@@ -146,6 +146,19 @@ int main(int count, char **words)
 
 		v.patch_game = games;
 		v.link.step = LINKING_IDLE;
+		v.screen = STOCK, v.resting = 0;
+		shot(&v, "stock", 1000);
+		v.resting = 3;
+		shot(&v, "stock_resting", 1000);
+		v.outcome = WENT_WELL;
+		snprintf(v.title, sizeof(v.title), "all stock");
+		snprintf(v.notice, sizeof(v.notice), "3 games are like it was, byte for byte. START puts em back");
+		shot(&v, "stock_done", 1000);
+		v.outcome = WENT_WRONG;
+		snprintf(v.title, sizeof(v.title), "not all of em");
+		snprintf(v.notice, sizeof(v.notice), "2 in, 1 did not work. is the game n its patch still there?");
+		shot(&v, "stock_bad", 1000);
+		v.outcome = NOTHING, v.resting = 0;
 		v.screen = PATCH_LIST, v.row = 0;
 		shot(&v, "patches_none", 1000);
 		v.patches = 676;

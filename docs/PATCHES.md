@@ -1,6 +1,6 @@
 # patches from other people
 
-720p, widescreen, 480p, 60 fps n so on. proteus dont come with any n dont download any, u put em in urself
+720p, widescreen, 480p, 60 fps n so on. none come with proteus. got the cable in? press **black** on the games list n **black** again, it gets [jays magic patches](https://github.com/JayYardley/Xbox-Magic-Patches-by-Jay) straight from his github (he said thats cool). do that again whenever u want the newest ones. or put em in urself:
 
 1. get em on a pc:
    - [jays magic patches](https://github.com/JayYardley/Xbox-Magic-Patches-by-Jay), green **code** button, **download zip**. thats the big one, 600+
@@ -11,6 +11,10 @@
 it shows the games u got that theres patches for. open one, **A** turns a patch on or off, **X** puts em in, **START** plays. got hundreds of games? hold **L** or **R** to fly thru the list (works in every long list), left n right jump to the next letter. ur dashboard starts the game like that from then on. all off n **X** again n the game is byte for byte what it was
 
 works on normal folders n on `.cci` / `.iso`, no unpackin. a patched game is a custom version like any other in here: ur own xbe never gets changed (theres a second one, `patched.xbe`), so u need a few MB free
+
+## with a dx version
+
+got a recomp for that game? then its a switch at the top of the list, n the patches go on top of it. dont matter which u put in first. **remove** on the recomp leaves the patches in, all patches off leaves the recomp in. two of em want the same bytes, or a patch counts on where the xbe ends: it says so n nothing changes
 
 ## what it checks
 
@@ -50,11 +54,12 @@ is the clock of ur xbox way behind? thats fine. way ahead n it says the certific
 
 - **720p** can need an xbox w 128 MB. it says so if urs has 64
 - patched games online: insignia dont want modded xbes, u can get banned. turn em off before u play there
-- one custom version per game at a time in an image. put patches in where a recomp was n the recomp goes out, just set it up again to swap
+- playin a dx game online w patches in: everybody in the room should have the same ones in. a patch can change how the game runs n then the two xboxes dont agree no more
+- runnin xcat? press **START** on the games list first, that takes everything out of every game. START again puts it back. configs n stuff u got for a patch stay where they are, thats the `proteus-files` folder n the files with `.old` next to em
 - if a patch makes a game crash thats between the patch n the game, turn it off
 
 ## for the curious
 
-what is on is in `proteus-patches.txt` in the games folder: size n sha-256 of the xbe it made, then the patches. the switches get put in from ur own xbe every time, never on top of each other. `src/patches.c` is all of it
+what is on is in `proteus-patches.txt` in the games folder: size n sha-256 of the xbe it made, then the patches. the last number on the first line is the recomp under em, if theres one. the switches get put in from ur own xbe every time, never on top of each other. `src/patches.c` is all of it
 
 big thanks to jay yardley n everybody whos name is on a patch in there, n rocky5

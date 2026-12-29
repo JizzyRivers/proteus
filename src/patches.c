@@ -9,8 +9,6 @@
 
 /* in the game's folder: which switches are on */
 #define PATCHES_NOTE "proteus-patches.txt"
-/* the name its xbe has while the original is in use */
-#define PATCHES_XBE "patched.xbe"
 
 enum
 {
@@ -36,6 +34,10 @@ typedef struct
 static patch_file files[PATCH_FILES];
 static char containers[CONTAINERS][PATH_SIZE];		/* a .zip, or a loose file */
 static int file_count, container_count;
+
+static const recomp *versions;		/* patches_with() */
+static int version_count;
+static const char *versions_folder;
 
 static char *copy(char *to, int size, const char *from, int length)
 {
@@ -215,6 +217,19 @@ static int wanted(const char *name)
 
 typedef struct { file zip; progress_call progress; } loading;
 
+static int fetched;		/* so many are from the zip Proteus got itself. That is loaded first */
+
+/* the same one, in an older zip that was put there by hand */
+static int again(const patch_file *one)
+{
+	int i;
+
+	for (i = 0; i < fetched; i++)
+		if (files[i].key == one->key)
+			return 1;
+	return 0;
+}
+
 static int from_zip(void *with, const char *name, const unzip_entry *entry)
 {
 	loading *work = with;
@@ -233,7 +248,7 @@ static int from_zip(void *with, const char *name, const unzip_entry *entry)
 	if (!unzip_read(work->zip, entry, (uint8_t *)head, length))
 		return 1;
 	head[length] = 0;
-	if (read_head(to, name, head))
+	if (read_head(to, name, head) && !again(to))
 		file_count++;
 	return !(file_count % 16 == 0 && work->progress && work->progress(-1, "reading the patches"));
 }
@@ -259,18 +274,29 @@ static void loose(const char *path)
 	if (!good)
 		return;
 	head[length] = 0;
-	if (read_head(to, path, head))
+	if (read_head(to, path, head) && !again(to))
 	{
 		strcpy(containers[container_count++], path);
 		file_count++;
 	}
 }
 
+static void from_container(const char *path, progress_call progress)
+{
+	loading work = { file_open(path), progress };
+
+	if (!work.zip)
+		return;
+	strcpy(containers[container_count], path);
+	unzip_list(work.zip, from_zip, &work);
+	file_close(work.zip);
+	container_count++;
+}
+
 static void load(const char *folder, int depth, progress_call progress)
 {
 	char name[PATH_SIZE], path[PATH_SIZE];
 	void *state = 0;
-	loading work = { 0, progress };
 
 	while (container_count < CONTAINERS && file_count < PATCH_FILES
 		&& folder_next(&state, folder, 1, name, sizeof(name)))
@@ -279,13 +305,8 @@ static void load(const char *folder, int depth, progress_call progress)
 			continue;
 		if (wanted(path))
 			loose(path);
-		else if (ends_with(name, ".zip") && (work.zip = file_open(path)))
-		{
-			strcpy(containers[container_count], path);
-			unzip_list(work.zip, from_zip, &work);
-			file_close(work.zip);
-			container_count++;
-		}
+		else if (ends_with(name, ".zip") && !(fetched && !strcmp(path, containers[0])))
+			from_container(path, progress);
 	}
 	folder_stop(&state);
 	while (depth && folder_next(&state, folder, 0, name, sizeof(name)))
@@ -296,7 +317,12 @@ static void load(const char *folder, int depth, progress_call progress)
 
 int patches_load(const char *folder, progress_call progress)
 {
-	file_count = container_count = 0;
+	char path[PATH_SIZE];
+
+	file_count = container_count = fetched = 0;
+	if (snprintf(path, sizeof(path), "%s%s" PATCHES_JAY_FILE, folder, SLASH) < PATH_SIZE)
+		from_container(path, progress);
+	fetched = file_count;
 	load(folder, FILE_DEPTH, progress);
 	return file_count;
 }
@@ -921,15 +947,15 @@ static void patch_free(patch *one)
 	memset(one, 0, sizeof(*one));
 }
 
-static int patch_read(patch *to, const patch_file *from)
+/* text is its own from now on */
+static int patch_take(patch *to, char *text, uint32_t length, int is_pf)
 {
-	uint32_t length;
 	int i;
 
 	memset(to, 0, sizeof(*to));
-	if (!(to->text = read_patch(from, &length)))
+	if (!(to->text = text))
 		return 0;
-	if (from->is_pf)
+	if (is_pf)
 		read_pf(to, to->text);
 	else
 		read_jmp(to, (uint8_t)to->text[0] == 0xEF && length > 3 ? to->text + 3 : to->text);
@@ -949,6 +975,14 @@ static int patch_read(patch *to, const patch_file *from)
 	return 0;
 }
 
+static int patch_read(patch *to, const patch_file *from)
+{
+	uint32_t length = 0;
+	char *text = read_patch(from, &length);
+
+	return patch_take(to, text, length, from->is_pf);
+}
+
 /* ---------- putting them in, in memory */
 
 /* what was there before, so that it can be taken out again */
@@ -961,6 +995,7 @@ typedef struct
 	step *steps;
 	int count, most;
 	int clash;		/* the owner it got in the way of, -1 none */
+	int base;		/* 1 + the owner that is a recomp, 0 none */
 } body;
 
 static int change(body *xbe, uint32_t at, const uint8_t *put, uint32_t length, int owner)
@@ -1090,6 +1125,12 @@ static int put_in(body *xbe, const patch *from, int which, int version, const ex
 		switch (one->what)
 		{
 		case APPEND:
+			/* (it counts on where the end of the game's own is) */
+			if (xbe->base && xbe->base != owner + 1)
+			{
+				xbe->clash = xbe->base - 1;
+				return FITS_NOT;
+			}
 			if (one->length > xbe->room - xbe->size)
 				return FITS_NOT;
 			memcpy(xbe->data + xbe->size, one->put, one->length);
@@ -1109,7 +1150,7 @@ static int put_in(body *xbe, const patch *from, int which, int version, const ex
 				return FITS_NOT;
 			four[0] = (uint8_t)one->at, four[1] = (uint8_t)(one->at >> 8);
 			four[2] = (uint8_t)(one->at >> 16), four[3] = (uint8_t)(one->at >> 24);
-			if (!change(xbe, field, four, 4, owner))
+			if (!change(xbe, field, four, 4, xbe->base ? xbe->base - 1 : owner))
 				return FITS_NOT;
 			break;
 		default:
@@ -1160,16 +1201,41 @@ static uint32_t crc_of(const uint8_t *data, uint32_t length)
 	return ~crc;
 }
 
+uint32_t patches_crc(const uint8_t *data, uint32_t length) { return crc_of(data, length); }
+
 static int note_path(const patch_sheet *sheet, char *path)
 {
 	return snprintf(path, PATH_SIZE, "%s%s" PATCHES_NOTE, sheet->install.folder, SLASH) < PATH_SIZE;
 }
 
+static uint32_t row_key(const patch_row *row) { return row->base ? key_of(versions[row->base - 1].play) : files[row->file].key; }
+
+/* the switch of the recomp that is on, 0 for none */
+static const patch_row *base_on(const patch_sheet *sheet)
+{
+	int i;
+
+	for (i = 0; i < sheet->rows; i++)
+		if (sheet->row[i].base && sheet->row[i].on)
+			return &sheet->row[i];
+	return 0;
+}
+
+static uint32_t base_key(const recomp_patch *patch) { return number(patch->result_hash) | 1; }
+
+/* which of its patches is for this game: from recomp_check, when the sheet was opened */
+static const recomp_patch *base_patch(const patch_sheet *sheet)
+{
+	const patch_row *row = base_on(sheet);
+
+	return row ? &versions[row->base - 1].patch[row->file] : 0;
+}
+
 /* turns the switches the note names on, and says what the xbe of then was */
-static int read_note(patch_sheet *sheet, uint32_t *files_then)
+static int read_note(patch_sheet *sheet, uint32_t *files_then, uint32_t *base_then)
 {
 	char path[PATH_SIZE], text[4096], *at = text, *line, *bar;
-	uint32_t size, key, hash[8];
+	uint32_t size, key, hash[8], then[2] = { 0, 0 };
 	file note;
 	int length, i, good, all = 1, found;
 
@@ -1188,7 +1254,9 @@ static int read_note(patch_sheet *sheet, uint32_t *files_then)
 		return 0;
 	sheet->plain = !size;
 	sheet->custom.patch[0].result_size = size;
-	eights(line + 80, length - 80, 0, files_then, 1);
+	eights(line + 80, length - 80, 0, then, 2);
+	*files_then = then[0];
+	*base_then = then[1];
 	for (i = 0; i < 32; i++)
 		sheet->custom.patch[0].result_hash[i] = (uint8_t)(hash[i / 4] >> (24 - i % 4 * 8));
 	while ((line = next_line(&at, &length)) && length)
@@ -1199,7 +1267,7 @@ static int read_note(patch_sheet *sheet, uint32_t *files_then)
 		if (!(bar = strchr(line, '|')) || eights(line, 8, 0, &key, 1) != 1)
 			break;
 		for (i = found = 0; i < sheet->fit; i++)
-			if (files[sheet->row[i].file].key == key && (bar[1] ? sheet->row[i].parent >= 0
+			if (row_key(&sheet->row[i]) == key && (bar[1] ? sheet->row[i].parent >= 0
 				&& !strcmp(sheet->row[i].label, bar + 1) : sheet->row[i].parent < 0))
 				sheet->row[i].on = found = 1;
 		all = all && found;
@@ -1256,14 +1324,17 @@ static int write_note(const patch_sheet *sheet, uint32_t files_now)
 	length = snprintf(text, sizeof(text), "%08X", (unsigned)made->result_size);
 	for (i = 0; i < 32; i++)
 		length += snprintf(text + length, sizeof(text) - length, "%s%02X", i % 4 ? "" : " ", made->result_hash[i]);
-	length += snprintf(text + length, sizeof(text) - length, " %08X\n", (unsigned)files_now);
+	length += snprintf(text + length, sizeof(text) - length, " %08X", (unsigned)files_now);
+	if (base_patch(sheet))
+		length += snprintf(text + length, sizeof(text) - length, " %08X", (unsigned)base_key(base_patch(sheet)));
+	length += snprintf(text + length, sizeof(text) - length, "\n");
 	for (i = 1; i < sheet->xbes; i++)
 		if (sheet->xbe[i].made)
 			length += snprintf(text + length, sizeof(text) - length, "xbe %08X %s\n", (unsigned)sheet->xbe[i].made, sheet->xbe[i].name);
 	for (i = 0; i < sheet->rows && length < (int)sizeof(text); i++)
 		if (sheet->row[i].on && (sheet->row[i].parent < 0 || sheet->row[sheet->row[i].parent].on))
 			length += snprintf(text + length, sizeof(text) - length, "%08X|%s\n",
-				(unsigned)files[sheet->row[i].file].key, sheet->row[i].parent < 0 ? "" : sheet->row[i].label);
+				(unsigned)row_key(&sheet->row[i]), sheet->row[i].parent < 0 ? "" : sheet->row[i].label);
 	if (length < (int)sizeof(text))
 		length += snprintf(text + length, sizeof(text) - length,
 			"\nwhich patches Proteus has put in this game. It can take them out again.\n");
@@ -1747,13 +1818,75 @@ static int try_them(patch_sheet *sheet, candidate *list, int count, progress_cal
 	return RECOMP_OK;
 }
 
+/* the recomps that are for this very game */
+static void add_bases(patch_sheet *sheet, const patch_game *game, progress_call progress)
+{
+	recomp_install one;
+	patch_row *row;
+	int i, j;
+
+	for (i = 0; i < version_count && !game->update; i++)
+	{
+		for (j = 0; j < versions[i].patches && (versions[i].patch[j].title != game->title || versions[i].patch[j].whole); j++)
+			;
+		if (j == versions[i].patches)
+			continue;
+		memset(&one, 0, sizeof(one));
+		one.recomp = i;
+		strcpy(one.folder, game->folder);
+		strcpy(one.image, game->image);
+		recomp_check(versions, &one, progress);
+		if (one.patch < 0 || one.state == INSTALL_PACKED || versions[i].patch[one.patch].whole)
+			continue;
+		row = &sheet->row[sheet->rows++];
+		memset(row, 0, sizeof(*row));
+		row->file = one.patch;
+		row->parent = -1;
+		row->base = i + 1;
+		row->on = one.on;
+		sheet->base_was |= one.on;
+		copy(row->label, sizeof(row->label), versions[i].play, -1);
+		strcpy(row->about, "ur patches go on top of it");
+	}
+}
+
+/* is this the same thing as a recomp that is in the list already? */
+static int instead(const patch_sheet *sheet, const patch *one)
+{
+	const char *words, *at;
+	int i;
+
+	for (i = 0; i < sheet->rows && sheet->row[i].base; i++)
+		if ((words = versions[sheet->row[i].base - 1].instead)[0])
+			for (at = one->about; *at; at++)
+				if (same_letters(at, words, (int)strlen(words)))
+					return 1;
+	return 0;
+}
+
+void patches_turn(patch_sheet *sheet, int row)
+{
+	patch_row *one = &sheet->row[row];
+	int i;
+
+	if (one->out)
+		return;
+	one->on = !one->on;
+	if (one->on && one->parent >= 0)
+		sheet->row[one->parent].on = 1;
+	for (i = 0; one->on && one->base && i < sheet->rows; i++)
+		if (i != row && sheet->row[i].base)
+			sheet->row[i].on = 0;
+	sheet->changed = 1;
+}
+
 int patches_open(const patch_game *game, patch_sheet *sheet, progress_call progress)
 {
 	static patch_row outs[PATCH_ROWS];
 	candidate *list = calloc(PATCH_ROWS, sizeof(*list)), *one;
 	char path[PATH_SIZE];
-	uint32_t files_now, files_then = 0;
-	int i, j, kind, error, on, out = 0, count = 0;
+	uint32_t files_now, files_then = 0, base_then = 0;
+	int i, j, kind, error, on, was, out = 0, count = 0;
 
 	memset(sheet, 0, sizeof(*sheet));
 	if (!list)
@@ -1766,6 +1899,7 @@ int patches_open(const patch_game *game, patch_sheet *sheet, progress_call progr
 	sheet->custom.patch[0].title = game->title;
 	strcpy(sheet->install.folder, game->folder);
 	strcpy(sheet->install.image, game->image);
+	add_bases(sheet, game, progress);
 	recomp_check(&sheet->custom, &sheet->install, progress);
 	add_xbe(sheet, "default.xbe");
 	read_note_xbes(sheet);
@@ -1786,6 +1920,13 @@ int patches_open(const patch_game *game, patch_sheet *sheet, progress_call progr
 			if (!patch_read(&one->is, &files[i]))
 			{
 				one->fits = NOBODY_KNOWS;
+				continue;
+			}
+			if (instead(sheet, &one->is))
+			{
+				patch_free(&one->is);
+				memset(one, 0, sizeof(*one));
+				count--;
 				continue;
 			}
 			one->fits = one->is.aside ? FITS_NOT : hopeless(&one->is) ? NOBODY_KNOWS : FITS;
@@ -1837,18 +1978,21 @@ int patches_open(const patch_game *game, patch_sheet *sheet, progress_call progr
 		else if (like)
 			snprintf(sheet->row[j].label + length, sizeof(sheet->row[j].label) - length, " %d", like + 1);
 	}
-	on = read_note(sheet, &files_then);
+	on = read_note(sheet, &files_then, &base_then);
 	sheet->extras = extra_files(sheet, path, &files_now) != 0;
 	recomp_check(&sheet->custom, &sheet->install, progress);
-	for (i = j = 0; i < sheet->rows; i++)
-		j += sheet->row[i].on;
+	for (i = j = was = 0; i < sheet->rows; i++)
+		if (sheet->row[i].base)
+			was |= sheet->row[i].on;
+		else
+			j += sheet->row[i].on;
 	kind = sheet->install.state == INSTALL_READY || sheet->install.state == INSTALL_OLD;
 	/* (the note says so, but is it?) */
 	if (j)
 		sheet->changed = !on || (sheet->plain ? kind : sheet->install.state != INSTALL_READY || !sheet->install.on)
-			|| files_now != files_then;
+			|| files_now != files_then || (base_patch(sheet) ? base_key(base_patch(sheet)) : 0) != base_then;
 	else	/* one without its note, from a power cut: all off takes it out */
-		sheet->changed = kind;
+		sheet->changed = kind || was != sheet->base_was;
 	for (i = 1; i < sheet->xbes; i++)
 		if (j ? !sheet->install.image[0] && sheet->xbe[i].made && !sheet->xbe[i].put : sheet->xbe[i].put)
 			sheet->changed = 1;
@@ -1876,15 +2020,66 @@ static void say_clash(const patch_sheet *sheet, int row, int clash, char *why, i
 		snprintf(why, size, "%.40s does not go in with all its parts", sheet->row[row].label);
 }
 
+static int put_piece(void *with, uint32_t at, const uint8_t *data, uint32_t length)
+{
+	body *xbe = with;
+
+	return at <= xbe->size && length <= xbe->size - at && change(xbe, at, data, length, xbe->base - 1);
+}
+
+/* the recomp goes in first, as if it was the first of the patches */
+static int put_base(body *xbe, const recomp_patch *base, int row)
+{
+	uint8_t digest[32];
+	uint32_t length;
+	sha256 hash;
+	patch one;
+	file from;
+	char *text = 0;
+	tally all = { 0, 0, 0 };
+	int good;
+
+	xbe->base = row + 1;
+	if (base->jmp)
+	{
+		if ((from = file_open(base->path)))
+		{
+			length = file_size(from);
+			if (length && length <= BIGGEST_PATCH && (text = malloc(length + 1)) && file_read(from, text, length))
+				text[length] = 0;
+			else if (text)
+				text[0] = 0;
+			file_close(from);
+		}
+		good = text && patch_take(&one, text, length, 0) && put_in(xbe, &one, 0, 1, 0, row, &all) == FITS;
+		if (text)
+			patch_free(&one);
+	}
+	else
+	{
+		if (base->result_size > xbe->room)
+			return 0;
+		if (base->result_size > xbe->size)
+			memset(xbe->data + xbe->size, 0, base->result_size - xbe->size);
+		xbe->size = base->result_size;
+		good = recomp_pieces(base, xbe, put_piece);
+	}
+	sha256_begin(&hash);
+	sha256_add(&hash, xbe->data, xbe->size);
+	sha256_end(&hash, digest);
+	return good && xbe->size == base->result_size && !memcmp(digest, base->result_hash, 32);
+}
+
 /* one of the xbes with everything that is on. touched: there was something for it */
 static int patch_one(patch_sheet *sheet, int which, const patch *parts, tally *all, body *xbe, int *touched,
 	char *why, int size, progress_call progress)
 {
-	uint32_t more = 0;
+	const recomp_patch *base = which ? 0 : base_patch(sheet);
+	uint32_t more = base ? base->result_size : 0;
 	extras also;
 	int i, j, name, error;
 
-	*touched = 0;
+	*touched = base != 0;
 	for (i = 0; i < sheet->rows; i++)
 		if (parts[i].count && name_for(sheet, which, &parts[i]) >= 0)
 		{
@@ -1907,6 +2102,8 @@ static int patch_one(patch_sheet *sheet, int which, const patch *parts, tally *a
 		return error;
 	if (crc_of(xbe->data, xbe->size) != sheet->xbe[which].crc)
 		return RECOMP_WRONG_GAME;
+	if (base && !put_base(xbe, base, (int)(base_on(sheet) - sheet->row)))
+		return RECOMP_BAD_PATCH;
 	for (i = 0; i < sheet->rows; i++)
 	{
 		if (!parts[i].count || (name = name_for(sheet, which, &parts[i])) < 0)
@@ -1968,6 +2165,38 @@ static int put_all(patch_sheet *sheet, const body *xbe, int seconds, progress_ca
 	return error;
 }
 
+/* the recomp without any patches is just the recomp, as its own screen makes it. passes 1: only take out the ones that are off now */
+static int only_base(patch_sheet *sheet, int passes, progress_call progress)
+{
+	recomp_install one;
+	int i, error = RECOMP_OK, on;
+
+	/* the one that goes first */
+	for (on = 0; !error && on < passes; on++)
+		for (i = 0; !error && i < sheet->rows; i++)
+		{
+			if (!sheet->row[i].base || sheet->row[i].on != on || (!on && !sheet->base_was))
+				continue;
+			memset(&one, 0, sizeof(one));
+			one.recomp = sheet->row[i].base - 1;
+			strcpy(one.folder, sheet->install.folder);
+			strcpy(one.image, sheet->install.image);
+			recomp_check(versions, &one, progress);
+			if (!on)
+			{
+				if ((one.state == INSTALL_READY || one.state == INSTALL_OLD) && !one.both && !recomp_remove(versions, &one))
+					error = RECOMP_CANT_WRITE;
+				continue;
+			}
+			if (one.state != INSTALL_READY)
+				error = recomp_build(versions, &one, progress);
+			if (!error)
+				error = recomp_use(versions, &one, 1, progress);
+		}
+	sheet->base_was = base_on(sheet) != 0;
+	return error;
+}
+
 static int take_all_out(patch_sheet *sheet)
 {
 	char path[PATH_SIZE];
@@ -2005,7 +2234,7 @@ int patches_apply(patch_sheet *sheet, char *why, int size, progress_call progres
 		return RECOMP_NO_MEMORY;
 	for (i = 0; !error && i < sheet->rows; i++)
 	{
-		if (sheet->row[i].parent >= 0 || !sheet->row[i].on)
+		if (sheet->row[i].parent >= 0 || !sheet->row[i].on || sheet->row[i].base)
 			continue;
 		count++;
 		if (!patch_read(&parts[i], &files[sheet->row[i].file]))
@@ -2037,9 +2266,11 @@ int patches_apply(patch_sheet *sheet, char *why, int size, progress_call progres
 		for (i = 1; i < sheet->xbes; i++)
 			sheet->xbe[i].made = made[i];
 		error = put_all(sheet, &xbe, seconds, progress);
+		if (!error)		/* (one that was on and is not any more) */
+			error = only_base(sheet, 1, progress);
 	}
-	else if (!error)
-		error = take_all_out(sheet);
+	else if (!error && !(error = take_all_out(sheet)))
+		error = only_base(sheet, 2, progress);
 	clean_waiting(sheet);
 	for (i = 0; i < sheet->rows; i++)
 		patch_free(&parts[i]);
@@ -2050,4 +2281,472 @@ int patches_apply(patch_sheet *sheet, char *why, int size, progress_call progres
 	if (!error)
 		sheet->changed = 0;
 	return error;
+}
+
+/* ---------- together with recomps */
+
+static char join_why[100];
+
+const char *patches_why(void) { return join_why[0] ? join_why : "it does not go with the patches that are in"; }
+
+void patches_with(const recomp *list, int count, const char *folder)
+{
+	versions = list;
+	version_count = count;
+	versions_folder = folder;
+}
+
+/* the first line of the note, and is there a patch in it */
+static char *note_of(const char *folder, char *text, int size, uint32_t *made_size, uint8_t made[32], uint32_t *base, int *any)
+{
+	char path[PATH_SIZE], *at = text, *line;
+	uint32_t length, hash[8], then[2] = { 0, 0 };
+	int i, line_length, good;
+	file note;
+
+	if (snprintf(path, sizeof(path), "%s%s" PATCHES_NOTE, folder, SLASH) >= PATH_SIZE || !(note = file_open(path)))
+		return 0;
+	length = file_size(note);
+	good = length < (uint32_t)size && file_read(note, text, length);
+	file_close(note);
+	if (!good)
+		return 0;
+	text[length] = 0;
+	line = next_line(&at, &line_length);
+	if (!line || line_length < 80 || eights(line, line_length, 0, made_size, 1) != 1
+		|| eights(line + 9, line_length - 9, 0, hash, 8) != 8)
+		return 0;
+	eights(line + 80, line_length - 80, 0, then, 2);
+	*base = then[1];
+	for (i = 0; i < 32; i++)
+		made[i] = (uint8_t)(hash[i / 4] >> (24 - i % 4 * 8));
+	line = at;
+	for (*any = 0; line && *line && *line != '\n' && *line != '\r'; line = strchr(line, '\n') ? strchr(line, '\n') + 1 : 0)
+		*any = 1;
+	return at;
+}
+
+int patches_there(const recomp_install *install)
+{
+	char text[4096], path[PATH_SIZE];
+	uint8_t made[32];
+	uint32_t size, base;
+	int any;
+
+	if (!versions_folder || !note_of(install->folder, text, sizeof(text), &size, made, &base, &any) || !any || !size)
+		return 0;
+	return install->patched || install->both || (!install->image[0]
+		&& snprintf(path, sizeof(path), "%s%s" PATCHES_XBE, install->folder, SLASH) < PATH_SIZE && file_exists(path));
+}
+
+int patches_both(const char *folder, const char *play, const recomp_patch *patch, uint8_t made[32], uint32_t *size)
+{
+	char text[4096], *at, key[16];
+	uint8_t hash[32];
+	uint32_t made_size, base;
+	int any;
+
+	snprintf(key, sizeof(key), "%08X|", (unsigned)key_of(play));
+	if (!(at = note_of(folder, text, sizeof(text), &made_size, hash, &base, &any)) || !base || !strstr(at, key))
+		return 0;
+	memcpy(made, hash, 32);
+	*size = made_size;
+	return base == base_key(patch) ? 1 : 2;
+}
+
+int patches_join(const recomp *list, const recomp_install *install, int with, progress_call progress)
+{
+	static patch_sheet sheet;
+	patch_game game;
+	uint32_t files_then, base_then;
+	int i, mine = -1, any = 0, error;
+
+	join_why[0] = 0;
+	if (list != versions || install->patch < 0)
+		return RECOMP_WRONG_GAME;
+	if (!file_count && versions_folder)
+		patches_load(versions_folder, progress);
+	memset(&game, 0, sizeof(game));
+	game.title = list[install->recomp].patch[install->patch].title;
+	copy(game.name, sizeof(game.name), list[install->recomp].name, -1);
+	strcpy(game.folder, install->folder);
+	strcpy(game.image, install->image);
+	if ((error = patches_open(&game, &sheet, progress)))
+		return error;
+	/* (one that is not there any more would just go out) */
+	if (!read_note(&sheet, &files_then, &base_then))
+		return RECOMP_NO_PATCHES;
+	for (i = 0; i < sheet.rows; i++)
+		if (sheet.row[i].base == install->recomp + 1)
+			mine = i;
+		else
+			any |= sheet.row[i].on && !sheet.row[i].base;
+	if (mine < 0 || !any)
+		return RECOMP_NO_PATCHES;
+	if (sheet.row[mine].on != with)
+		patches_turn(&sheet, mine);
+	return patches_apply(&sheet, join_why, sizeof(join_why), progress);
+}
+
+/* ---------- all of it out for a while
+
+PPR1, then for every game
+   game <title>|<folder>|<image>
+   recomp <key> <1: it was in use>
+   patch <key>|<label, for a part of one>
+The keys are those of the note. */
+
+enum { REST_SIZE = 256 * 1024 };
+static const char rest_head[] = "PPR1\n";
+
+/* the list, 0 terminated, with some room behind it. A new one when there is none; 0: cannot be read */
+static char *rest_read(const char *path)
+{
+	file from = file_open(path);
+	char *text = malloc(REST_SIZE);
+	uint32_t length;
+
+	if (!text)
+	{
+		if (from)
+			file_close(from);
+		return 0;
+	}
+	strcpy(text, rest_head);
+	if (!from)
+	{
+		if (!file_exists(path))
+			return text;
+		free(text);
+		return 0;
+	}
+	length = file_size(from);
+	if (length < 5 || length >= REST_SIZE - 8192 || !file_read(from, text, length) || memcmp(text, rest_head, 5))
+	{
+		file_close(from);
+		free(text);
+		return 0;
+	}
+	file_close(from);
+	text[length] = 0;
+	return text;
+}
+
+/* the old list is there until the new one is */
+static int rest_write(const char *path, const char *text)
+{
+	char other[PATH_SIZE];
+	file to;
+	int good;
+
+	if (!strstr(text, "\ngame "))
+		return !file_exists(path) || file_delete(path);
+	if (snprintf(other, sizeof(other), "%s.new", path) >= PATH_SIZE || !(to = file_create(other)))
+		return 0;
+	good = file_write(to, text, (uint32_t)strlen(text));
+	good = file_close(to) && good && file_move(other, path);
+	if (!good)
+		file_delete(other);
+	return good;
+}
+
+int patches_resting(const char *path)
+{
+	char *text = file_exists(path) ? rest_read(path) : 0, *at = text;
+	int count = 0;
+
+	while (at && (at = strstr(at, "\ngame ")))
+	{
+		count++;
+		at++;
+	}
+	free(text);
+	return count;
+}
+
+static int one_recomp(recomp_install *one, int which, const patch_game *game, progress_call progress)
+{
+	memset(one, 0, sizeof(*one));
+	one->recomp = which;
+	strcpy(one->folder, game->folder);
+	strcpy(one->image, game->image);
+	recomp_check(versions, one, progress);
+	return one->patch >= 0 && (one->state == INSTALL_READY || one->state == INSTALL_OLD);
+}
+
+/* what is in this game, in words of the list */
+static int rest_line(const patch_game *game, patch_sheet *sheet, char *to, int size, progress_call progress)
+{
+	char path[PATH_SIZE], text[4096], *at = text, *line;
+	int i, any = 0, length = snprintf(to, size, "game %08X|%s|%s\n", (unsigned)game->title, game->folder, game->image), long_;
+	recomp_install one;
+	uint32_t bytes, key;
+	file note;
+
+	for (i = 0; i < version_count && length < size; i++)
+		if (one_recomp(&one, i, game, progress))
+		{
+			length += snprintf(to + length, size - length, "recomp %08X %d\n", (unsigned)key_of(versions[i].play), one.on);
+			any = 1;
+		}
+	strcpy(sheet->install.folder, game->folder);
+	if (note_path(sheet, path) && (note = file_open(path)))
+	{
+		bytes = file_size(note);
+		text[bytes < sizeof(text) && file_read(note, text, bytes) ? bytes : 0] = 0;
+		file_close(note);
+		next_line(&at, &long_);
+		/* (straight from the note: one can be gone from the patches folder for now) */
+		while ((line = next_line(&at, &long_)) && long_ && length < size)
+		{
+			line[long_] = 0;
+			if (!memcmp(line, "xbe ", 4))
+				continue;
+			if (long_ < 9 || line[8] != '|' || eights(line, 8, 0, &key, 1) != 1)
+				break;
+			for (i = 0; i < version_count && key_of(versions[i].play) != key; i++)
+				;
+			any = 1;
+			if (i == version_count)
+				length += snprintf(to + length, size - length, "patch %s\n", line);
+		}
+	}
+	return length >= size ? -1 : any;
+}
+
+int patches_rest(const patch_game *game, patch_sheet *sheet, const char *path, progress_call progress)
+{
+	char line[8192], why[100], *text, *there;
+	recomp_install one;
+	int i, any, error;
+
+	memset(sheet, 0, sizeof(*sheet));
+	any = rest_line(game, sheet, line, sizeof(line), progress);
+	if (any <= 0)
+		return any ? RECOMP_NO_MEMORY : RECOMP_OK;
+	if (!(text = rest_read(path)))
+		return RECOMP_CANT_READ;
+	/* already in it: the power went out halfway. What it says there is all of it */
+	*strchr(line, '\n') = 0;
+	there = strstr(text, line);
+	line[strlen(line)] = '\n';
+	if (!there)
+		strcat(text, line);
+	i = there || rest_write(path, text);
+	free(text);
+	if (!i)
+		return RECOMP_CANT_WRITE;
+	error = patches_open(game, sheet, progress);
+	for (i = 0; !error && i < sheet->rows; i++)
+		sheet->row[i].on = 0;
+	if (!error)
+		error = patches_apply(sheet, why, sizeof(why), progress);
+	/* one that was there without being in use */
+	for (i = 0; !error && i < version_count; i++)
+		if (one_recomp(&one, i, game, progress) && !recomp_remove(versions, &one))
+			error = RECOMP_CANT_WRITE;
+	return error;
+}
+
+/* one game of the list, from the line behind its name to the next game */
+static int wake_one(const patch_game *game, patch_sheet *sheet, char *lines, progress_call progress)
+{
+	char why[100], *at = lines, *line;
+	int length, i, error = RECOMP_OK, found, patches = 0;
+	recomp_install one;
+	uint32_t key;
+
+	while (!error && (line = next_line(&at, &length)))
+	{
+		line[length] = 0;
+		if (length < 17 || memcmp(line, "recomp ", 7) || eights(line + 7, 8, 0, &key, 1) != 1)
+		{
+			patches |= length > 14 && !memcmp(line, "patch ", 6);
+			line[length] = '\n';
+			continue;
+		}
+		for (i = 0; i < version_count && key_of(versions[i].play) != key; i++)
+			;
+		found = line[16] == '1';
+		line[length] = '\n';
+		if (i == version_count)
+			return RECOMP_BAD_PATCH;
+		if (!one_recomp(&one, i, game, progress) || one.state != INSTALL_READY)
+		{
+			if (one.patch < 0)
+				return RECOMP_WRONG_GAME;
+			error = recomp_build(versions, &one, progress);
+		}
+		if (!error && found && !one.on)
+			error = recomp_use(versions, &one, 1, progress);
+	}
+	if (error || !patches)
+		return error;
+	error = patches_open(game, sheet, progress);
+	at = lines;
+	while (!error && (line = next_line(&at, &length)))
+	{
+		if (length < 15 || memcmp(line, "patch ", 6) || eights(line + 6, 8, 0, &key, 1) != 1)
+			continue;
+		for (i = found = 0; i < sheet->fit; i++)
+			if (!sheet->row[i].base && row_key(&sheet->row[i]) == key && (length > 15 ? sheet->row[i].parent >= 0
+				&& (int)strlen(sheet->row[i].label) == length - 15 && !memcmp(sheet->row[i].label, line + 15, length - 15)
+				: sheet->row[i].parent < 0))
+				sheet->row[i].on = found = 1;
+		if (!found)
+			error = RECOMP_NO_PATCHES;
+	}
+	return error ? error : patches_apply(sheet, why, sizeof(why), progress);
+}
+
+int patches_awake(patch_sheet *sheet, const char *path, int *left, progress_call progress)
+{
+	char *text = rest_read(path), *keep, *at, *next, *bar, *other, *end;
+	patch_game game;
+	int done = 0, error;
+
+	*left = 0;
+	if (!text)
+		return 0;
+	if (!(keep = malloc(REST_SIZE)))
+	{
+		free(text);
+		return 0;
+	}
+	strcpy(keep, rest_head);
+	for (at = strstr(text, "\ngame "); at; at = next)
+	{
+		at++;
+		next = strstr(at, "\ngame ");
+		if (next)
+			*next = 0;
+		memset(&game, 0, sizeof(game));
+		end = strchr(at, '\n');
+		bar = strchr(at, '|');
+		other = bar ? strchr(bar + 1, '|') : 0;
+		error = RECOMP_CANT_READ;
+		if (end && other && other < end && eights(at + 5, 8, 0, &game.title, 1) == 1
+			&& other - bar <= PATH_SIZE && end - other <= (int)sizeof(game.image))
+		{
+			copy(game.folder, sizeof(game.folder), bar + 1, (int)(other - bar - 1));
+			copy(game.image, sizeof(game.image), other + 1, (int)(end - other - 1));
+			game.update = strstr(game.folder, SLASH "$") != 0;
+			name_of(game.name, game.folder, "");
+			error = wake_one(&game, sheet, end + 1, progress);
+		}
+		if (error)
+		{
+			strcat(keep, at);
+			if (next)
+				strcat(keep, "\n");
+			++*left;
+		}
+		else
+			done++;
+		if (next)
+			*next = '\n';
+		/* (a power cut now, and the ones that are done are done) */
+		if (!error && next)
+		{
+			size_t length = strlen(keep);
+
+			strcat(keep, next + 1);
+			rest_write(path, keep);
+			keep[length] = 0;
+		}
+	}
+	rest_write(path, keep);
+	free(keep);
+	free(text);
+	return done;
+}
+
+int patches_jmp_head(const char *path, uint32_t *title, uint32_t crc[8], int *crcs)
+{
+	static patch_file one;
+	static char head[HEAD + 1];
+	char *at = head, *line, *value;
+	uint32_t length;
+	file from = file_open(path);
+	int good, size;
+
+	if (!from)
+		return 0;
+	length = file_size(from);
+	good = length && length <= BIGGEST_PATCH;
+	length = length < HEAD ? length : HEAD;
+	good = good && file_read(from, head, length);
+	file_close(from);
+	if (!good)
+		return 0;
+	head[length] = 0;
+	memset(&one, 0, sizeof(one));
+	if (!read_head(&one, path, head))
+		return 0;
+	*title = one.title[0];
+	*crcs = 0;
+	while (!*crcs && (line = next_line(&at, &size)))
+		if ((value = value_of(line, &size, "version", '=')))
+			*crcs = eights(value, size, 1, crc, CRCS);
+	return *crcs > 0;
+}
+
+int patches_jmp_put(const char *path, uint8_t **data, uint32_t *size)
+{
+	tally all = { 0, 0, 0 };
+	uint32_t length = 0, more;
+	file from = file_open(path);
+	char *text = 0;
+	uint8_t *bigger;
+	patch one;
+	body xbe;
+	int good = 0;
+
+	if (!from)
+		return 0;
+	length = file_size(from);
+	if (length && length <= BIGGEST_PATCH && (text = malloc(length + 1)))
+		good = file_read(from, text, length);
+	file_close(from);
+	if (!good)
+	{
+		free(text);
+		return 0;
+	}
+	text[length] = 0;
+	if (!patch_take(&one, text, length, 0))
+		return 0;
+	more = appended(&one);
+	if ((bigger = realloc(*data, *size + more)))
+		*data = bigger;
+	memset(&xbe, 0, sizeof(xbe));
+	xbe.data = *data;
+	xbe.size = *size;
+	xbe.room = *size + more;
+	good = bigger && one.names == 1 && !one.aside && put_in(&xbe, &one, 0, 1, 0, 0, &all) == FITS && !all.missing;
+	*size = xbe.size;
+	/* (it keeps what it did, without what was there before) */
+	while (xbe.count)
+		free(xbe.steps[--xbe.count].old);
+	free(xbe.steps);
+	patch_free(&one);
+	return good;
+}
+
+static int count_one(void *with, const char *name, const unzip_entry *entry)
+{
+	*(int *)with += wanted(name) && entry->size && entry->size <= BIGGEST_PATCH;
+	return 1;
+}
+
+int patches_count(const char *path)
+{
+	file zip = file_open(path);
+	int count = 0;
+
+	if (!zip)
+		return 0;
+	unzip_list(zip, count_one, &count);
+	file_close(zip);
+	return count;
 }

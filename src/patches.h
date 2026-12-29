@@ -32,6 +32,7 @@ its maker left off */
 typedef struct
 {
 	int file, parent, on;
+	int base;		/* 0, or it is not a patch but a recomp of this game that they go on top of: which + 1 */
 	int partly;		/* not all of it was found in this version of the game */
 	int heavy;		/* 720p, or it says something about 128 MB */
 	int more;		/* its maker says it needs other files too */
@@ -64,6 +65,7 @@ typedef struct
 	uint32_t crc;			/* of the player's own xbe: what a .jmp calls the version */
 	char mine[64];			/* the version of it, in words */
 	int extras;				/* there are files that go in its image with the patches */
+	int base_was;			/* that recomp was in use when this was opened */
 	recomp custom;
 	recomp_install install;
 } patch_sheet;
@@ -84,8 +86,45 @@ int patches_open(const patch_game *game, patch_sheet *sheet, progress_call progr
 
 /* makes the game what the switches say. With all of them off the game is as it
 was. why is for the player when two of them do not go together */
-enum { PATCHES_CLASH = 100 };
+enum { PATCHES_CLASH = RECOMP_CLASH };
 int patches_apply(patch_sheet *sheet, char *why, int size, progress_call progress);
+/* the switch of a row. There can be only one recomp */
+void patches_turn(patch_sheet *sheet, int row);
+
+/* ---------- together with recomps
+
+The game gets one xbe with everything in it, made from the player's own one every time: first the
+recomp, then the patches. So it is the same whichever was put in first. */
+
+/* what the recomps are, and where the patches folder is, for when a recomp has to go below patches */
+void patches_with(const recomp *list, int count, const char *folder);
+
+/* for recomp.c. there: patches are in this game. both: 1 this recomp is below them, 2 another version of it
+is; then made and size are of the whole. join: makes it again with or without this recomp, a RECOMP_ error */
+int patches_there(const recomp_install *install);
+int patches_both(const char *folder, const char *play, const recomp_patch *patch, uint8_t made[32], uint32_t *size);
+int patches_join(const recomp *list, const recomp_install *install, int with, progress_call progress);
+const char *patches_why(void);
+
+/* ---------- all of it out for a while
+
+For who wants every game on the drive to be exactly what it was, like before running XCAT, that looks at every
+file and sends in what it does not know. rest writes in the file at path what is in this game, and only then takes
+it all out. awake puts everything in the list in again; what did not work stays in the list. resting: how many are in it */
+int patches_rest(const patch_game *game, patch_sheet *sheet, const char *path, progress_call progress);
+int patches_awake(patch_sheet *sheet, const char *path, int *left, progress_call progress);
+int patches_resting(const char *path);
+
+/* a .jmp as a recomp: the game and versions it is for; and into an xbe in memory, that can move and grow */
+int patches_jmp_head(const char *path, uint32_t *title, uint32_t crc[8], int *crcs);
+int patches_jmp_put(const char *path, uint8_t **data, uint32_t *size);
+uint32_t patches_crc(const uint8_t *data, uint32_t length);
+
+/* Jay's collection, for the button that gets it. (he said it is fine, 2026) */
+#define PATCHES_JAY "https://github.com/JayYardley/Xbox-Magic-Patches-by-Jay/archive/refs/heads/main.zip"
+#define PATCHES_JAY_FILE "jays-magic-patches.zip"
+/* is this a whole .zip with patches in it? how many */
+int patches_count(const char *path);
 
 /* Files next to an image, in a folder with this name: with the patches they go in
 the image, in the same places. A normal game's go in its folder right away */

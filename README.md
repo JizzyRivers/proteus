@@ -35,7 +35,15 @@ rips with a changed region, media flag or signature still work. if the xbe was m
 
 ## patches
 
-720p, widescreen, 480p n more, made by other people for 400-something games. get [jays magic patches](https://github.com/JayYardley/Xbox-Magic-Patches-by-Jay) as a zip, put the zip in the `patches` folder, press the **black** button n flip em on or off per game. only the ones that fit ur version show up, works in a `.cci` too, n all off puts the game back how it was. if a patch needs a config file it can get that too, https n all, n u pick where it goes. rocky5s `.pf` ones work too. none come with it, [docs/PATCHES.md](docs/PATCHES.md) has the rest
+720p, widescreen, 480p n more, made by other people for 400-something games. get [jays magic patches](https://github.com/JayYardley/Xbox-Magic-Patches-by-Jay) as a zip, put the zip in the `patches` folder, press the **black** button n flip em on or off per game. or press black twice with the cable in n proteus gets jays whole collection off his github itself (he said thats cool). only the ones that fit ur version show up, works in a `.cci` too, n all off puts the game back how it was. if a patch needs a config file it can get that too, https n all, n u pick where it goes. rocky5s `.pf` ones work too. none come with it, [docs/PATCHES.md](docs/PATCHES.md) has the rest
+
+patches n custom versions go together, whichever u put in first: the dx one is a switch at the top of that games patches, 720p n widescreen n so on go on top of it. it always gets made fresh from ur own xbe. if two of em want the same bytes it says so n changes nothing
+
+## back to stock (xcat)
+
+**START** on the games list takes everything out of every game in one go n writes down what was in. then every xbe n image is byte for byte what u ripped. START again puts it all back in
+
+do that before u run [xcat](https://consolemods.org/xcat). it sends in files it doesnt know, n a patched game is one it doesnt know. it cant tell a patched one from a rare one, so dont make the archive people sort that out
 
 ## ur account
 
