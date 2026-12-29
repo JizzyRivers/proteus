@@ -19,12 +19,12 @@ get() {
 get tsfp/us.rcp 4fba5758f22fbd12badcf4c58deb1accdf6eff696c0b2cb808d1379744b8589b "$tsfp/releases/download/build-12/us.rcp"
 get tsfp/recomp.ini 86da6af6bd8a8fddb86cb06bf2a5b7d10daea62248cfb62fac1a18610db39723 "$tsfp/releases/download/build-12/recomp.ini"
 get tsfp/NOTICE.md 77e017935f164a6a784823e60647b3eebfc427d20a7fd672217ff9a96f7d859d "$tsfp/raw/build-12/NOTICE.md"
-get bfdx/us.rcp 47a438f4a61d57662ec5f503854a21fa19cf03e88da44f0d0441addfdae71659 "$bfdx/releases/download/build-3/us.rcp"
-get bfdx/recomp.ini 2a08a1b5303d1412c96ea76a707daa8406d5ae73b4d7eb07f131b0b666fe15ab "$bfdx/releases/download/build-3/recomp.ini"
-get bfdx/NOTICE.md 2a111389264008f4bce10df50e6d3799367d9c51ea5939b310e23a6d383c85cc "$bfdx/raw/build-3/NOTICE.md"
-get gddx/us.rcp 2fd0990bc54cb58ca2c13ecc3ee28f52567644e7b1366df10c7c5b432e6914be "$gddx/releases/download/build-2/us.rcp"
-get gddx/recomp.ini f18f69b15349b19d5d12ab43f3136862d1e260534e77f43a91feedd03000d84f "$gddx/releases/download/build-2/recomp.ini"
-get gddx/NOTICE.md 70d4d7fe81566f53988c20d99f6b939387ddcc656c5344b796d649f73f390a54 "$gddx/raw/build-2/NOTICE.md"
+get bfdx/us.rcp b83c4840ec2a15d52a010930e8872871b5866f35f5bf8c8413a6163945e5d8d0 "$bfdx/releases/download/build-4/us.rcp"
+get bfdx/recomp.ini ecb3e457a57dd203219b3fb080ae4f86389423c5e2883dafb6ef2db5ac210cbc "$bfdx/releases/download/build-4/recomp.ini"
+get bfdx/NOTICE.md 2a111389264008f4bce10df50e6d3799367d9c51ea5939b310e23a6d383c85cc "$bfdx/raw/build-4/NOTICE.md"
+get gddx/us.rcp 512d9cf9ab030d461bed43456cc13c8a31ea670ed312f9ba425263125b27c681 "$gddx/releases/download/build-4/us.rcp"
+get gddx/recomp.ini 5d1ef62fd7f9902c6e856952e474e7ab31a131ab4899987917a56bc2070033fc "$gddx/releases/download/build-4/recomp.ini"
+get gddx/NOTICE.md 70d4d7fe81566f53988c20d99f6b939387ddcc656c5344b796d649f73f390a54 "$gddx/raw/build-4/NOTICE.md"
 python3 - "$version" "$@" <<'PY'
 import hashlib
 import sys
