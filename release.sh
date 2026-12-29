@@ -6,17 +6,21 @@
 set -e
 cd "$(dirname "$0")"
 tsfp=https://github.com/JizzyRivers/timesplitters-dx
+bfdx=https://github.com/JizzyRivers/brute-force-dx
 version=$(sed -n 's/^#define VERSION "\(.*\)"/\1/p' src/main.c)
 
 ./build.sh >/dev/null
-mkdir -p out/downloads/tsfp
+mkdir -p out/downloads/tsfp out/downloads/bfdx
 get() {
   [ -f "out/downloads/$1" ] || curl -fsSL -o "out/downloads/$1" "$3"
   echo "$2  out/downloads/$1" | sha256sum -c --quiet
 }
-get tsfp/us.rcp f317b43d0ea2a39280d54ce7c2f4664e2782cb5bbeaca0d6f5af59c37fcd200f "$tsfp/releases/download/build-11/us.rcp"
-get tsfp/recomp.ini 8a73d26ed5fa3b377722684e88560c058ba31b2dc6d19502cb741bd491f4c341 "$tsfp/releases/download/build-11/recomp.ini"
-get tsfp/NOTICE.md 77e017935f164a6a784823e60647b3eebfc427d20a7fd672217ff9a96f7d859d "$tsfp/raw/build-11/NOTICE.md"
+get tsfp/us.rcp 4fba5758f22fbd12badcf4c58deb1accdf6eff696c0b2cb808d1379744b8589b "$tsfp/releases/download/build-12/us.rcp"
+get tsfp/recomp.ini 86da6af6bd8a8fddb86cb06bf2a5b7d10daea62248cfb62fac1a18610db39723 "$tsfp/releases/download/build-12/recomp.ini"
+get tsfp/NOTICE.md 77e017935f164a6a784823e60647b3eebfc427d20a7fd672217ff9a96f7d859d "$tsfp/raw/build-12/NOTICE.md"
+get bfdx/us.rcp 9f46cea95b8f868d85a05ea302519cf43a36c5e14e3f896d7170724b013bb30d "$bfdx/releases/download/build-1/us.rcp"
+get bfdx/recomp.ini 2f50f68eea3997c74d09782e8fdbef5d19e80c5948b9d2a1b1175de9a3e06573 "$bfdx/releases/download/build-1/recomp.ini"
+get bfdx/NOTICE.md 2a111389264008f4bce10df50e6d3799367d9c51ea5939b310e23a6d383c85cc "$bfdx/raw/build-1/NOTICE.md"
 python3 - "$version" "$@" <<'PY'
 import hashlib
 import sys
@@ -30,12 +34,9 @@ files = {'default.xbe': Path('out/launcher/default.xbe').read_bytes(),
                                   ('LICENSE', 'fonts/Archivo-OFL.txt', 'fonts/Rakkas-OFL.txt',
                                                'src/bearssl/LICENSE.txt')),
          'patches/README.md': Path('docs/PATCHES.md').read_bytes()}
-for folder in map(Path, ['out/downloads/tsfp', 'recomps/vccrystal', *others]):
+for folder in map(Path, ['out/downloads/tsfp', 'out/downloads/bfdx', 'recomps/vccrystal', *others]):
     for one in folder.iterdir():
         files[f'recomps/{folder.name}/{one.name}'] = one.read_bytes()
-ini = files['recomps/tsfp/recomp.ini']      # (build 11 came out before there was a repo line)
-if b'\nrepo' not in ini:
-    files['recomps/tsfp/recomp.ini'] = ini.rstrip() + b'\nrepo = JizzyRivers/timesplitters-dx\n'
 for path, data in files.items():        # what the launcher would refuse
     if path.endswith('recomp.ini'):
         for line in data.decode().splitlines():

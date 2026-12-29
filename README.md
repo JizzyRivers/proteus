@@ -10,11 +10,14 @@ press **X** on a game to see whats in it n whats comin up
 
 when it starts w the cable in it looks at every games own repo on github for a newer release. is there one it gets it, checks it n builds it, ur patches n on/off stay like u had em. a newer proteus goes in the same way, from the releases in here: it swaps itself n starts again, the one u had is `default.old` next to it if u want it back. no cable? then u just play wat u got. dont want that for a game, take the `repo` line out of its `recomp.ini`
 
+a game can ask him too: timesplitters dx says when theres a new build, u hit update in there, proteus gets it n starts the game again. hows that work: [docs/FORMAT.md](docs/FORMAT.md)
+
 ## games in it
 
 | game | what u get | ur copy |
 |---|---|---|
-| timesplitters future perfect | [timesplitters dx](https://github.com/JizzyRivers/timesplitters-dx): online story co-op, shared mapmaker maps | US |
+| timesplitters future perfect | [timesplitters dx](https://github.com/JizzyRivers/timesplitters-dx): online story co-op, friends n invites, shared mapmaker maps | US |
+| brute force | [brute force dx](https://github.com/JizzyRivers/brute-force-dx): online campaign co-op, deathmatch, friends | US |
 | gta vice city | [crystal edition](https://github.com/JayYardley/GTA-Vice-City-Crystal-Edition) by jay: 720p, 60 fps, new camera n hud. proteus gets it straight from his repo, so cable in the first time | 5454000F n 54540073 |
 
 somethin wrong in one of em, or u made it better? go to its repo n send a pull request. next release everybody has it
