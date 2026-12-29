@@ -734,7 +734,14 @@ class Launcher(unittest.TestCase):
             self.assertEqual(go('0.8', tag, data), ['new 1', 'taken 0'])
             self.assertEqual({name: one for name, one in self.tree(home).items() if name != 'updated.txt'}, before)
             self.assertEqual(self.update_self('0.8'), ['new 0', 'taken 0'])
-        self.assertEqual(go('0.8', 'v0.12', good), ['new 1', 'taken 1'])
+        # switched off before it was put in: the next start still does it
+        self.release('some/launcher', 'v0.12', {'Launcher-0.12.zip': good})
+        os.environ['UPDATE_LEAVE'] = '1'
+        self.addCleanup(os.environ.pop, 'UPDATE_LEAVE', None)
+        self.assertEqual(self.update_self('0.8'), ['new 1'])
+        self.assertEqual(self.update_self('0.8'), ['new 1'])
+        del os.environ['UPDATE_LEAVE']
+        self.assertEqual(self.update_self('0.8'), ['new 1', 'taken 1'])
         after = self.tree(home)
         self.assertEqual((after['default.xbe'], after['default.old'], after['found.txt']), (new, old, b'mine'))
         self.assertEqual(sorted(after), ['default.old', 'default.xbe', 'found.txt', 'recomps', 'updated.txt'])

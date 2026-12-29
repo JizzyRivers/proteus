@@ -165,7 +165,8 @@ int main(int count, char **words)
 		if (getenv("UPDATE_SELF"))
 		{
 			printf("new %d\n", update_fetch_self(words[2], "some/launcher", "Launcher", getenv("UPDATE_SELF"), get));
-			printf("taken %d\n", update_take_self(words[2]));
+			if (!getenv("UPDATE_LEAVE"))
+				printf("taken %d\n", update_take_self(words[2]));
 			return 0;
 		}
 		printf("new %d\n", update_fetch(words[2], get));

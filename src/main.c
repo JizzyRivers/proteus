@@ -25,7 +25,7 @@ test/testgame on E:, so all of it can be tried without a real game. */
 #include <windows.h>
 #include <xboxkrnl/xboxkrnl.h>
 
-#define VERSION "0.9"
+#define VERSION "0.9.1"
 
 /* what it found the last time (cannot be written on a disc: then it looks every time) */
 #define FOUND_FILE "D:\\found.txt"

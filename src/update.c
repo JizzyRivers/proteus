@@ -382,12 +382,18 @@ int update_fetch_self(const char *folder, const char *repo, const char *name, co
 		&& put(note, sizeof(note), folder, SELF_NOTE);
 	if (!good)
 		return 0;
-	file_delete(zip);
 	good = get(link, path) && (answer = all_of(path, ANSWER)) && read_tag(answer, tag, its) && newest_newer(its, version);
 	if (good && (had = all_of(note, 100)))
 	{
 		good = strcmp(had, its) != 0;
 		free(had);
+		/* it is here since last time, he only never got to putting it in (that takes the zip away, however it goes) */
+		if (!good && file_exists(zip))
+		{
+			free(answer);
+			file_delete(path);
+			return 1;
+		}
 	}
 	snprintf(is, sizeof(is), "%s-%s.zip", name, its);
 	good = good && has_file(answer, is);
@@ -396,6 +402,7 @@ int update_fetch_self(const char *folder, const char *repo, const char *name, co
 	if (!good)
 		return 0;
 	snprintf(link, sizeof(link), "https://github.com/%s/releases/download/%s/%s", repo, tag, is);
+	file_delete(zip);
 	good = get(link, path) && (to = file_create(note)) != 0;
 	if (good)
 	{
