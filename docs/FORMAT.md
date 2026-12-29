@@ -50,6 +50,22 @@ with `repo = JizzyRivers/timesplitters-dx` proteus looks at the **latest release
 
 a folder w only a `recomp.ini` works too (version `0`), then proteus gets the patches the first time its online. only for patches, not for a complete xbe
 
+## ur game can say it too
+
+people patch once n then only ever start the game. so the game can look for a new version itself n send them over to proteus for it:
+
+- wats out: `http://api.xboxhomebrew.store/api/recomps/v1/latest`, plain text, a line each: `play`, a tab, the version. its plain http, so its only good for saying somethin is out. never load anythin cause of it
+- where proteus is: `E:\XboxHomebrew\proteus.txt`, one line, his path like `\Device\Harddisk0\Partition1\Apps\Proteus\default.xbe`. he writes it when he starts from the hard drive (0.9 n up). older ones dont, so look in the usual folders as well
+- start him with this in the launch data (type `LDT_TITLE`), n the rest zero:
+
+```c
+struct { char magic[8];     /* "PRUPDATE" */
+         char path[256];    /* wat to start after: ur own path, XeImageFileName */
+         char play[48]; };  /* play from the recomp.ini */
+```
+
+he gets wats new over https like always, builds it, patches on top n all, n starts ur game again. nothin new or no cable: same, just quicker or a bit later. B stops it n they stay in proteus. ones older than 0.9 dont know the note, they get the update but dont start the game after
+
 ## a complete xbe instead of a patch
 
 for recomps that are their own xbe n only need the games files (maps, sounds). no `patch` lines, these instead:

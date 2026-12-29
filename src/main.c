@@ -25,7 +25,7 @@ test/testgame on E:, so all of it can be tried without a real game. */
 #include <windows.h>
 #include <xboxkrnl/xboxkrnl.h>
 
-#define VERSION "0.8"
+#define VERSION "0.9"
 
 /* what it found the last time (cannot be written on a disc: then it looks every time) */
 #define FOUND_FILE "D:\\found.txt"
@@ -35,6 +35,15 @@ test/testgame on E:, so all of it can be tried without a real game. */
 /* it is there when the music is off */
 #define STOCK_FILE "D:\\resting.txt"
 #define MUTE_FILE "D:\\mute.txt"
+
+/* where it is, for games that want an update (docs/FORMAT.md) */
+#define WHERE_FOLDER "E:\\XboxHomebrew"
+#define WHERE_FILE WHERE_FOLDER "\\proteus.txt"
+
+/* a game found out that there is a newer one of it, n started him with this in the launch data */
+typedef struct { char magic[8], path[256], play[48]; } update_note;
+#define NOTE_MAGIC "PRUPDATE"
+enum { NOTE_PATIENCE = 45000 };
 
 enum { HOLD_TO_STOP = 1000 };
 
@@ -56,6 +65,7 @@ static places browser[2];		/* one on the screen, one to work in */
 static int picked;
 static view now = { .list = list, .installs = installs, .patch_game = patch_games, .version = VERSION, .grip = 1, .what = "" };
 static int stopped, held, running = 1, kept_found;
+static update_note note;		/* magic is there: get what is new, then back to that game */
 static DWORD held_since;
 static SDL_GameController *pad;
 
@@ -377,6 +387,44 @@ static void open_game(int which)
 	list_actions();
 }
 
+/* the note is for once: whatever happens, the next start is a normal one */
+static void read_note(void)
+{
+	PLAUNCH_DATA_PAGE page = LaunchDataPage;
+
+	if (!page || page->Header.dwLaunchDataType != LDT_TITLE || memcmp(page->LaunchData, NOTE_MAGIC, 8))
+		return;
+	memcpy(&note, page->LaunchData, sizeof(note));
+	memset(page->LaunchData, 0, sizeof(note));
+	note.path[sizeof(note.path) - 1] = note.play[sizeof(note.play) - 1] = 0;
+}
+
+/* only when it is on the hard drive, and only when it is not there already */
+static void say_where(void)
+{
+	char mine[PATH_SIZE + 2], old[PATH_SIZE + 2];
+	uint32_t length;
+	file out = 0;
+
+	snprintf(mine, sizeof(mine), "%.*s\n", (int)XeImageFileName->Length, XeImageFileName->Buffer);
+	length = strlen(mine);
+	if (strncmp(mine, "\\Device\\Harddisk0\\", 18) || mine[length - 1] != '\n')
+		return;
+	if (file_exists(WHERE_FILE) && (out = file_open(WHERE_FILE)))
+	{
+		int same = file_size(out) == length && file_read(out, old, length) && !memcmp(old, mine, length);
+
+		file_close(out);
+		if (same)
+			return;
+	}
+	if (folder_make(WHERE_FOLDER) && (out = file_create(WHERE_FILE)))
+	{
+		file_write(out, mine, length);
+		file_close(out);
+	}
+}
+
 /* The console restarts into it, with the game's folder (or its image) as D:, the
 same as from any dashboard: so both versions find the game's files by themselves */
 static void start_xbe(const char *path)
@@ -454,6 +502,14 @@ static void take_updates(int what)
 			draw_progress(100, "here he comes");
 			snprintf(self, sizeof(self), "%.*s", (int)XeImageFileName->Length, XeImageFileName->Buffer);
 			leave();
+			/* (the new one goes on with the note) */
+			if (note.magic[0])
+			{
+				static char data[3072];
+
+				memcpy(data, &note, sizeof(note));
+				XLaunchXBEEx(self, data);
+			}
 			XLaunchXBE(self);
 			XReboot();
 		}
@@ -466,6 +522,47 @@ static void take_updates(int what)
 		return;
 	look(0);
 	build_new_ones();
+}
+
+/* a game asked for this: 1 while there is something to wait for. It starts again when all is done, new or not;
+when something went wrong he stays there with it */
+static int follow_note(int asked, DWORD started, int went_wrong)
+{
+	int i, played = -1;
+
+	if (!note.magic[0] || (!went_wrong && (asked ? linking_asking() : GetTickCount() - started < NOTE_PATIENCE)))
+		return note.magic[0] != 0;
+	note.magic[0] = 0;
+	now.getting[0] = 0;
+	if (went_wrong)
+		return 0;
+	if (!strncmp(note.path, "\\Device\\Harddisk0\\", 18))
+	{
+		leave();
+		XLaunchXBE(note.path);
+		XReboot();
+	}
+	/* (it ran out of an image: the one that is in the games list then) */
+	for (i = 0; i < now.found; i++)
+		if (!strcmp(list[installs[i].recomp].play, note.play))
+			played = played < 0 ? i : -2;
+	if (played >= 0)
+	{
+		now.chosen = played;
+		start(1);
+	}
+	now.screen = GAMES;
+	return 0;
+}
+
+static void show_note(void)
+{
+	now.screen = WORKING;
+	now.unpacking = 0;
+	now.can_stop = 1;
+	now.percent = -1;
+	now.what = "he looks for the new one";
+	snprintf(now.getting, sizeof(now.getting), "%s", note.play);
 }
 
 /* to the drive it is on, or else the first that has room */
@@ -1168,7 +1265,7 @@ static uint32_t memory_pages(void)
 int main(void)
 {
 	char device[40];
-	int i, button, asked, what;
+	int i, button, asked, what, wrong = 0;
 	DWORD started, tried;
 
 	screen_start();
@@ -1192,15 +1289,25 @@ int main(void)
 #ifdef TEST_GAME
 	put_test_games();
 #endif
+	read_note();
+	say_where();
 	linking_look();
 	look(0);
 	build_new_ones();
+	if (note.magic[0])
+		show_note();
 	asked = linking_ask_newest(VERSION);
 	started = tried = GetTickCount();
 	while (running)
 	{
 		while (running && (button = next_button()) >= 0)
-			press(button);
+			if (!note.magic[0])
+				press(button);
+			else if (button == SDL_CONTROLLER_BUTTON_B)
+			{
+				note.magic[0] = now.getting[0] = 0;
+				now.screen = GAMES;
+			}
 		scroll();
 		linking_get(&now.link);
 		compare_versions(0);
@@ -1210,8 +1317,14 @@ int main(void)
 			asked = linking_ask_newest(VERSION);
 			tried = GetTickCount();
 		}
-		if (now.screen == GAMES && (what = linking_updates()))
+		if ((now.screen == GAMES || note.magic[0]) && !linking_asking() && (what = linking_updates()))
+		{
+			now.getting[0] = 0;
 			take_updates(what);
+			wrong = now.outcome == WENT_WRONG;
+		}
+		if (follow_note(asked, started, wrong) && now.screen != WORKING)
+			show_note();
 		give();
 		Sleep(10);
 	}

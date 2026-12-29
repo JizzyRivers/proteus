@@ -35,6 +35,8 @@ int linking_newest(char *answer, int size);
 /* once what of these, when update.c got something new: it waits to be taken. It looks after ask_newest did */
 int linking_updates(void);
 enum { UPDATED_GAMES = 1, UPDATED_ITSELF };
+/* 1 while ask_newest is not through with all of it */
+int linking_asking(void);
 /* gets a file, in the same thread. 0 if that is busy with something else,
 -1 without a cable */
 int linking_fetch(const char *link, const char *path);

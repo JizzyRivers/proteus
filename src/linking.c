@@ -241,6 +241,16 @@ static void ask_newest(void)
 	LeaveCriticalSection(&lock);
 }
 
+int linking_asking(void)
+{
+	int busy;
+
+	EnterCriticalSection(&lock);
+	busy = asking;
+	LeaveCriticalSection(&lock);
+	return busy;
+}
+
 int linking_updates(void)
 {
 	int there;
