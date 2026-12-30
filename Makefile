@@ -8,6 +8,11 @@ NXDK_SDL = y
 NXDK_NET = y
 CFLAGS += -O2 -Wall
 NXDK_CFLAGS += -I$(CURDIR)/src
+# make DEV=192.168.x.y: that pc can look at the screen and press buttons (never in a release)
+ifdef DEV
+SRCS += $(CURDIR)/src/remote.c
+NXDK_CFLAGS += -DDEV=$(DEV)
+endif
 
 $(CURDIR)/src/bearssl/%.obj: NXDK_CFLAGS += -I$(CURDIR)/src/bearssl/src -I$(CURDIR)/src/bearssl/inc -Wno-everything
 

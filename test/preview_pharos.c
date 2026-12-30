@@ -1,0 +1,97 @@
+/* SPDX-License-Identifier: BSD-2-Clause OR CC0-1.0
+
+PREVIEW_PHAROS.C: pictures of the dashboard's screens on a pc.
+  preview OUT DRIVES...     DRIVES: folders that have Games, Homebrew and so on in them. art.raw (200x283, 32 bits)
+  and about.xml in OUT are used for the picked one, if they are there */
+
+#include "draw.h"
+#include "pharos.h"
+
+#include <stdio.h>
+#include <string.h>
+#include <time.h>
+
+static library all;
+static uint32_t art[ART_WIDE * ART_HIGH];
+static const char *folder;
+
+static void shot(const pharos_view *v, const char *name)
+{
+	static const uint8_t header[54] = { 'B', 'M', [2] = 0x36, 0xC0, 0x12, [10] = 54, [14] = 40,
+		[18] = WIDTH & 255, WIDTH >> 8, [22] = HEIGHT & 255, HEIGHT >> 8, [26] = 1, [28] = 32 };
+	char path[300];
+	clock_t start = clock();
+	FILE *out;
+	int i;
+
+	for (i = 0; i < 50; i++)
+		pharos_draw(v, 5000 + i * 20);
+	printf("%-10s %.3f ms\n", name, (clock() - start) * 20.0 / CLOCKS_PER_SEC);
+	snprintf(path, sizeof(path), "%s/%s.bmp", folder, name);
+	if (!(out = fopen(path, "wb")))
+		return;
+	fwrite(header, 1, 54, out);
+	for (i = HEIGHT - 1; i >= 0; i--)
+		fwrite(canvas[i], 4, WIDTH, out);
+	fclose(out);
+}
+
+int main(int count, char **words)
+{
+	static char page[16384];
+	pharos_view v = { .all = &all, .version = "0.1", .shelves = SHELVES, .what = "" };
+	char path[300];
+	int i, stopped = 0;
+	FILE *in;
+
+	if (count < 3)
+		return 1;
+	folder = words[1];
+	library_begin(&all);
+	for (i = 2; i < count; i++)
+		library_look(&all, words[i], 0, &stopped);
+	library_finish(&all);
+	snprintf(path, sizeof(path), "%s/art.raw", folder);
+	if ((in = fopen(path, "rb")))
+	{
+		if (fread(art, 4, ART_WIDE * ART_HIGH, in) == ART_WIDE * ART_HIGH)
+			v.art = art, v.art_wide = ART_WIDE, v.art_high = ART_HIGH;
+		fclose(in);
+	}
+	snprintf(path, sizeof(path), "%s/about.xml", folder);
+	if ((in = fopen(path, "rb")))
+	{
+		page[fread(page, 1, sizeof(page) - 1, in)] = 0;
+		about_read(&v.it, page);
+		fclose(in);
+	}
+	v.ready = 1;
+	for (i = 0; i < all.count; i += 97)
+		all.list[i].favourite = 1;
+	v.shelf = SHELF_KIND;
+	library_show(&all, v.shelf, "");
+	shot(&v, "games");
+	v.row = all.shown_count / 2;
+	v.art_wide = 0;
+	memset(&v.it, 0, sizeof(v.it));
+	shot(&v, "noart");
+	v.shelf = SHELF_ALL, v.row = 1, v.typing = 1, v.key = 12;
+	strcpy(v.search, "street");
+	library_show(&all, v.shelf, v.search);
+	shot(&v, "search");
+	v.shelf = SHELF_RECENT, v.typing = v.row = 0, v.search[0] = 0;
+	library_show(&all, v.shelf, "");
+	shot(&v, "recent");
+	v.inside = "Nintendo - Super Nintendo (ReduX)", v.shelves = SHELF_KIND, v.shelf = SHELF_ALL;
+	library_show(&all, v.shelf, "");
+	shot(&v, "inside");
+	strcpy(v.it.words, "The player controls a stick figure, collecting all the gold in the level, and avoiding robots trying to catch the player. "
+		"The levels feature a multi-story brick platform motif, with ladders and hand-to-hand bars suspended in the air offering multiple "
+		"ways to travel within the level. The player can dig holes into the brick floors and temporarily trap the robots.");
+	v.gallery = v.reading = v.pages = 1, v.caption = "about";
+	shot(&v, "reading");
+	v.gallery = 0, v.inside = 0;
+	v.looking = v.can_stop = 1, v.found = 812, v.what = "G:\\Games";
+	shot(&v, "looking");
+	return 0;
+}

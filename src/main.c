@@ -11,6 +11,7 @@ test/testgame on E:, so all of it can be tried without a real game. */
 #include "linking.h"
 #include "newest.h"
 #include "recomp.h"
+#include "remote.h"
 #include "screens.h"
 #include "sound.h"
 #include "tune.h"
@@ -25,7 +26,11 @@ test/testgame on E:, so all of it can be tried without a real game. */
 #include <windows.h>
 #include <xboxkrnl/xboxkrnl.h>
 
+#ifdef DEV
+#define VERSION "99"	/* (never gets itself a new one) */
+#else
 #define VERSION "0.9.4"
+#endif
 
 /* what it found the last time (cannot be written on a disc: then it looks every time) */
 #define FOUND_FILE "D:\\found.txt"
@@ -120,7 +125,12 @@ music wherever it is */
 static int next_button(void)
 {
 	SDL_Event event;
+	int sent = remote_button();
 
+	if (sent == SDL_CONTROLLER_BUTTON_Y)
+		mute();
+	else if (sent >= 0)
+		return sent;
 	while (SDL_PollEvent(&event))
 	{
 		if (event.type == SDL_CONTROLLERDEVICEADDED && !pad)
@@ -201,6 +211,7 @@ static int paint(void *unused)
 		start = GetTickCount();
 		screen_draw(&mine, start);
 		show();
+		remote_painted();
 		painted_at = GetTickCount();
 		painted = number;
 		/* (at most a quarter of the time while there is work: xemu, for one, does
@@ -1303,6 +1314,7 @@ int main(void)
 	read_note();
 	say_where();
 	linking_look();
+	remote_start(0);
 	look(0);
 	build_new_ones();
 	if (note.magic[0])
@@ -1311,6 +1323,11 @@ int main(void)
 	started = tried = GetTickCount();
 	while (running)
 	{
+#ifdef DEV
+		static int rounds;
+		snprintf(remote_state, sizeof(remote_state), "rounds %d screen %d found %d row %d note %d pad %d joysticks %d first %s error %s painted %d of %d", ++rounds, now.screen, now.found, now.row, note.magic[0] != 0,
+			pad != NULL, SDL_NumJoysticks(), SDL_NumJoysticks() ? (SDL_IsGameController(0) ? "controller" : "no controller") : "none", SDL_GetError(), painted, given);
+#endif
 		while (running && (button = next_button()) >= 0)
 			if (!note.magic[0])
 				press(button);

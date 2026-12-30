@@ -1,0 +1,60 @@
+# proteus pharos
+
+proteus as a whole dash. the lighthouse, it shows u everything thats on the island. the normal proteus (nomad, for people who like the dash they got) is one folder up
+
+**super early.** it aint in any release. it starts like any other app, keep ur own dash as the one the xbox boots into
+
+## wat works
+
+- looks thru E: F: G: n up for games, homebrew, emulators n apps by itself, no shortcuts to make. it remembers the list after that
+- box art n the words from the `_resources` art packs
+- opens an emulator n shows whats in it, w every kind of art thats in there: box, 3d box, cart, titles, screens n so on
+- starts the game straight in the emulator, for the ones that take that (it checks). quit n ur back in pharos on that game
+- favourites, recents, search
+
+on a real xbox (64 mb, cerbios): 1533 things found, the first look took 16 seconds. an emulator w 584 games opens in 0.15. startin a game n comin back only ran in xemu so far
+
+## wat it needs, grab one
+
+- **preview videos.** theyre xmv n nxdk has no player for that. this is the big one
+- a faster first look, 16 seconds is long
+- ftp, settings, skins
+- friends n whos playin wat, from [xboxhomebrew.store](https://xboxhomebrew.store)
+- emulators that want somethin else than a file name (mame n friends)
+
+## build it
+
+[nxdk](https://github.com/XboxDev/nxdk) set up, then in this folder
+
+```
+make NXDK_DIR=/path/to/nxdk
+```
+
+`bin/default.xbe` goes in a folder like `E:\Apps\Pharos`
+
+## work on it w a real xbox
+
+```
+make NXDK_DIR=/path/to/nxdk DEV=192.168.x.y
+```
+
+w the address of ur pc in there. then that pc, n no other, can take pictures, press buttons n swap builds over the network. works for the normal proteus too. **never put a build like that in a release**
+
+```
+python tools/remote.py XBOX-IP shot now.png
+python tools/remote.py XBOX-IP press down*3,a wait 1 shot next.png
+python tools/remote.py XBOX-IP put bin/default.xbe "E:\Apps\Pharos\default.xbe" run "E:\Apps\Pharos\default.xbe"
+```
+
+## the files
+
+| file | wat |
+|---|---|
+| `src/dash.c` | buttons, threads, startin stuff |
+| `src/pharos.c` | everything u see, runs on a pc too (`test/preview_pharos.c`) |
+| `src/library.c` | the list n the lookin around (`test/library.c`) |
+| `src/emulator.c` | whats in an emulator n how to start a game in it |
+| `src/about.c` | the words about a game |
+| `src/remote.c` | the DEV thing |
+
+no game files, roms or art in here n dont send any
