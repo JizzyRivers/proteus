@@ -763,7 +763,8 @@ static int find(const recomp *list, int count, const char *folder, int depth, in
 	recomps_seen += images || file_exists(path);
 	if (!images)
 		recomp_mend(folder);
-	if (file_exists(path))		/* a game: no more games inside it */
+	/* a game: no more games inside it. (but the default.xbe on a drive itself is the dashboard) */
+	if (file_exists(path) && depth < DEPTH)
 		return images ? found : look_at(list, count, folder, "", installs, found, size, progress);
 	if (!depth)
 		return found;
@@ -837,7 +838,7 @@ then <folder>|<image> for each */
 
 static void titles_line(const recomp *list, int count, char *line, int size)
 {
-	int i, j, length = snprintf(line, size, "RCF2");
+	int i, j, length = snprintf(line, size, "RCF3");
 
 	for (i = 0; i < count; i++)
 		for (j = 0; j < list[i].patches && length < size; j++)

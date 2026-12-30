@@ -4,6 +4,8 @@ proteus as a whole dash. the lighthouse, it shows u everything thats on the isla
 
 **super early.** it aint in any release. it starts like any other app, keep ur own dash as the one the xbox boots into
 
+**known problem:** on a real xbox a restart or startin somethin right after it looked for new things went wrong a few times: error 21, or it came back w no network. way better than it was but not gone. give it half a minute after it looked, n if it happens turn the xbox off n on
+
 ## wat works
 
 - looks thru E: F: G: n up for games, homebrew, emulators n apps by itself, no shortcuts to make. it remembers the list after that
@@ -30,7 +32,7 @@ on a real xbox (64 mb, cerbios): 1532 things found, the list is there in 0.2 sec
 ## wat it needs, grab one
 
 - **preview videos.** theyre xmv n nxdk has no player for that. this is the big one
-- music, n a way to look at ur saves
+- music, n names for the saves (the game menu opens the folder)
 - friends n whos playin wat, from [xboxhomebrew.store](https://xboxhomebrew.store)
 - emulators that want somethin else than a file name (mame n friends)
 

@@ -382,6 +382,13 @@ class Launcher(unittest.TestCase):
         self.put_game(self.drive / 'a' / 'b' / 'c' / 'too deep', self.game)
         self.assertEqual(self.run_cli()[1:], [f'retail|A Game|0|{self.folder}'])
 
+    def test_a_dashboard_on_the_drive_itself(self):
+        """E:\\default.xbe is there on many consoles: the games next to it still are games"""
+        (self.drive / 'default.xbe').write_bytes(xbe(50_000, 7, 0x0FACFAC0))
+        self.assertIn('A Game', ' '.join(self.run_cli()))
+        self.two_patches()
+        self.assertIn('|A Game|', ' '.join(self.patches()))
+
     def test_no_drive(self):
         self.drive = self.root / 'nowhere'
         self.assertEqual(self.run_cli(), ['recomps 1 bad 0'])
@@ -1746,7 +1753,7 @@ class Launcher(unittest.TestCase):
         # another recomp: it has to look again
         self.put_recomp([make_patch.make(xbe(5000, 3, 0x11111111), xbe(5000, 4))], 'other')
         self.assertNotIn('recalled', self.run_cli(**where))
-        for broken in (b'', b'RCF2', b'x' * 20000, (self.root / 'found.txt').read_bytes() + b'no bar\n'):
+        for broken in (b'', b'RCF3', b'x' * 20000, (self.root / 'found.txt').read_bytes() + b'no bar\n'):
             (self.root / 'found.txt').write_bytes(broken)
             self.assertNotIn('recalled', self.run_cli(**where))
 

@@ -101,6 +101,30 @@ kernel goes over the whole table of it. The list is on the screen before that */
 static volatile int drives_ready;
 static DWORD drives_time;
 
+#ifdef DEV
+/* how far it got, on the drive after every step: when the console does not come back this is what is left */
+static void trail(const char *where, const char *words)
+{
+	static char text[1200];
+	static int length;
+	file out = file_create(where);
+
+	length += snprintf(text + length, sizeof(text) - length, "%u %s\r\n", (unsigned)GetTickCount(), words);
+	if (length > (int)sizeof(text) - 200)
+		length = 0;
+	if (out)
+	{
+		file_write(out, text, strlen(text));
+		file_flush(out);
+		file_close(out);
+	}
+}
+#else
+#define trail(where, words)
+#endif
+#define LEAVE_FILE "D:\\leave.txt"
+#define START_FILE "D:\\start.txt"
+
 static int mounter(void *unused)
 {
 	DWORD start = GetTickCount();
@@ -118,6 +142,7 @@ static int mounter(void *unused)
 	if (!nxIsDriveMounted('C'))
 		nxMountDrive('C', "\\Device\\Harddisk0\\Partition2\\");
 	drives_time = GetTickCount() - start;
+	trail(START_FILE, "drives r there");
 	drives_ready = 1;
 	remote_busy(0);
 	return 0;
@@ -685,8 +710,11 @@ while a drive is still reading leaves it hanging for whoever comes next (error 2
 card would go on writing in memory that is somebody else's by then */
 static void quiet(void)
 {
+	char words[120];
 	int i;
 
+	snprintf(words, sizeof(words), "leaving. checking %d card %d work %d mods %d ftp %d looking %d", checking, card_busy, working.running, mods.busy, ftp_still_in(), now.looking);
+	trail(LEAVE_FILE, words);
 	going = 1;
 	stop_checking = stop_looking = 1;
 	working.stop = 1;
@@ -695,9 +723,12 @@ static void quiet(void)
 	for (i = 0; i < 800 && (checking || card_busy || working.running || mods.busy || ftp_still_in() || !drives_ready
 		|| (now.looking && !look_done && !open_done) || (!watcher_out && i < 300)); i++)
 		Sleep(10);
+	snprintf(words, sizeof(words), "waited %d. checking %d card %d work %d mods %d ftp %d watcher out %d", i, checking, card_busy, working.running, mods.busy, ftp_still_in(), watcher_out);
+	trail(LEAVE_FILE, words);
 	if (net_started)
 		nvnetdrv_stop();
 	net_started = net_there = 0;
+	trail(LEAVE_FILE, "the network is off, now it goes");
 	/* (what a drive still has to write) */
 	Sleep(200);
 }
@@ -1196,7 +1227,7 @@ enum { MENU_MAIN, MENU_SETTINGS, MENU_FILES, MENU_GAME, MENU_MODS };
 enum { MAIN_LOOK, MAIN_FILES, MAIN_SETTINGS, MAIN_RANDOM, MAIN_DISC, MAIN_RESTART, MAIN_OFF, MAIN_ROWS };
 enum { SET_SKIN, SET_SAVER, SET_FTP, SET_PASSWORD, SET_LOCK, SET_CLOCK, SET_ZONE, SET_FAN, SET_LIGHT, SET_EEPROM, SET_CACHES, SET_ROWS };
 enum { FILE_PUT, FILE_COPY, FILE_MOVE, FILE_RENAME, FILE_FOLDER, FILE_DELETE, FILE_ALL, FILE_START, FILE_STOP, FILE_LEAVE, FILE_ROWS };
-enum { GAME_START, GAME_MODS, GAME_FAVOURITE, GAME_ART, GAME_FILES, GAME_ROWS };
+enum { GAME_START, GAME_MODS, GAME_FAVOURITE, GAME_ART, GAME_FILES, GAME_SAVES, GAME_ROWS };
 enum { MODS_PUT = PATCH_ROWS, MODS_GET, MODS_LOOK, MODS_OTHER, MODS_LINES = PATCH_ROWS + 6 };
 static int menu_which;
 static pharos_row rows[MODS_LINES];
@@ -1318,6 +1349,7 @@ static void fill_menu(void)
 		rows[GAME_FAVOURITE] = (pharos_row){ "favourite", one && one->favourite ? "yes" : "no", 0 };
 		rows[GAME_ART] = (pharos_row){ "its pictures", 0, 0 };
 		rows[GAME_FILES] = (pharos_row){ "its folder", 0, "to copy, move or delete it" };
+		rows[GAME_SAVES] = (pharos_row){ "its saves", 0, "to back em up, or delete em" };
 	}
 }
 
@@ -1823,6 +1855,14 @@ static void do_game(void)
 		manager_split(path, folder, &name);
 		show_files(folder, name);
 		break;
+	case GAME_SAVES:
+		snprintf(path, sizeof(path), "%s\\default.xbe", one->folder);
+		snprintf(folder, sizeof(folder), "E:\\UDATA\\%08x", (unsigned)title_id(path));
+		if (what_is(folder) == 2)
+			show_files(folder, 0);
+		else
+			notice("it has no saves yet");
+		break;
 	}
 }
 
@@ -2186,9 +2226,14 @@ int main(void)
 	unsigned long sent = LDT_FROM_DASHBOARD;
 
 	XGetLaunchInfo(&sent, &sent_data);
+#ifdef DEV
+	file_move(LEAVE_FILE, "D:\\leave.old");
+#endif
+	trail(START_FILE, "started");
 	load_settings();
 	screen_start();
 	pads_start();
+	trail(START_FILE, "screen n pads");
 	remote_quiet(quiet);
 	remote_busy(1);
 	SDL_CreateThread(mounter, "mounter", NULL);

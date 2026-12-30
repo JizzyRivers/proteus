@@ -514,7 +514,8 @@ static int find_games(const char *folder, int depth, patch_game *games, int foun
 	void *state = 0;
 	uint32_t title;
 
-	if (game_in(folder, first, &title))
+	/* (a drive is never a game itself: the default.xbe there is the dashboard) */
+	if (game_in(folder, first, &title) && depth < GAME_DEPTH)
 		return add_game(games, found, size, title, folder, first);
 	if (!depth)
 		return found;
@@ -586,7 +587,7 @@ int patches_remember(const patch_game *games, int found, const char *path)
 {
 	char line[PATH_SIZE + 100];
 	file to = file_create(path);
-	int i, good, length = snprintf(line, sizeof(line), "PPG1 %08X\n", (unsigned)titles_key());
+	int i, good, length = snprintf(line, sizeof(line), "PPG2 %08X\n", (unsigned)titles_key());
 
 	if (!to)
 		return 0;
@@ -612,7 +613,7 @@ int patches_recall(patch_game *games, int size, const char *path)
 	if (length < 512 * 1024 && (text = malloc(length + 1)))
 		good = file_read(from, text, length);
 	file_close(from);
-	snprintf(head, sizeof(head), "PPG1 %08X", (unsigned)titles_key());
+	snprintf(head, sizeof(head), "PPG2 %08X", (unsigned)titles_key());
 	if (good)
 		text[length] = 0;
 	at = text;

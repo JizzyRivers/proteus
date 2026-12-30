@@ -686,7 +686,10 @@ static void look_for_patches(int again)
 	stopped = 0;
 	give_and_wait();
 	if (!now.patches || again)
-		now.patches = patches_load("D:\\patches", draw_progress);
+	{
+		patches_load("D:\\patches", draw_progress);
+		now.patches = patches_load_more("D:\\trainers", draw_progress);
+	}
 	found = again ? -1 : patches_recall(patch_games, PATCH_GAMES, PATCH_GAMES_FILE);
 	if (found < 0)
 	{
