@@ -32,9 +32,23 @@ typedef struct
 	const uint32_t *big;
 	int reading;				/* this page is its words */
 	const char *caption;
+	/* his back room: what can be done, and how the console is */
+	int room, room_row;
+	const char *room_state[8];		/* ROOM_ROWS: what is behind each, "on" and so on */
+	char address[20];			/* "" while there is no network */
+	const char *trouble;			/* why not */
+	int ftp, ftp_people, ftp_busy;
+	unsigned ftp_speed;			/* KB a second */
+	char ftp_last[64];
+	int cpu, board;				/* degrees, 0 when it does not say */
+	int memory;				/* MB free */
+	int drives;
+	struct { char letter; unsigned free, all; } drive[8];	/* MB */
 	char notice[80];
 	const char *version;
 } pharos_view;
+
+enum { ROOM_SCAN, ROOM_FTP, ROOM_LOCK, ROOM_RESTART, ROOM_OFF, ROOM_ROWS };
 
 void pharos_draw(const pharos_view *what, uint32_t now);
 

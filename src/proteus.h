@@ -10,11 +10,11 @@ beard draws between him and the menu. */
 
 /* the two of them are one family: the eye, the cream and the ink are the same */
 #ifdef PHAROS
-/* the sea at night, and the light over it */
+/* a pot from athens: black glaze on the left, bare clay on the right */
 enum
 {
-	SHEET = 0x1B2A4A, INSET = 0x121D36, BAND = 0x0B1224, FOAM = 0xF1E4CB, FOAM_SHADE = 0xAFB2BC,
-	INK = 0x1E1512, AMBER = 0xF2B134, HANDS = 0xD2552C, QUIET = 0x93A3C8
+	SHEET = 0x1D1512, INSET = 0xC8723F, BAND = 0x120C0A, FOAM = 0xF1E4CB, FOAM_SHADE = 0xC9AE8E,
+	INK = 0x1E1512, AMBER = 0xE58B4E, HANDS = 0x8E2F1F, QUIET = 0xA88B76
 };
 #else
 /* nomad: the desert when the sun is gone */

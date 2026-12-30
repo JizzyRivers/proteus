@@ -863,23 +863,23 @@ void emblem_pharos(float x, float y, float size, float turn)
 		shape_point(x + 128 * size, y + 76 * size);
 		shape_point(x + (128 + way * 190) * size, y + (76 - wide - 16 * way * sinf(turn)) * size);
 		shape_point(x + (128 + way * 190) * size, y + (76 + wide - 16 * way * sinf(turn)) * size);
-		shape_fill(mix(SHEET, AMBER, 0.42f));
+		shape_fill(mix(INSET, FOAM, 0.38f));
 	}
 	/* the tower: three steps, like the real one had, each with a dark side */
-	four(x, y, size, FOAM, 104, 118, 152, 118, 156, 156, 100, 156);
-	four(x, y, size, FOAM, 90, 156, 166, 156, 178, 226, 78, 226);
-	four(x, y, size, FOAM_SHADE, 134, 118, 152, 118, 156, 156, 136, 156);
-	four(x, y, size, FOAM_SHADE, 138, 156, 166, 156, 178, 226, 142, 226);
-	four(x, y, size, INK, 84, 150, 172, 150, 172, 158, 84, 158);
-	four(x, y, size, INK, 96, 114, 160, 114, 160, 121, 96, 121);
-	four(x, y, size, INK, 118, 190, 138, 190, 138, 226, 118, 226);
+	four(x, y, size, INK, 104, 118, 152, 118, 156, 156, 100, 156);
+	four(x, y, size, INK, 90, 156, 166, 156, 178, 226, 78, 226);
+	four(x, y, size, mix(INK, INSET, 0.16f), 134, 118, 152, 118, 156, 156, 136, 156);
+	four(x, y, size, mix(INK, INSET, 0.16f), 138, 156, 166, 156, 178, 226, 142, 226);
+	four(x, y, size, INSET, 84, 150, 172, 150, 172, 158, 84, 158);
+	four(x, y, size, INK, 92, 114, 164, 114, 164, 121, 92, 121);
+	four(x, y, size, INSET, 118, 190, 138, 190, 138, 226, 118, 226);
 	name_eye(x + 86 * size, y + 34 * size, 0.84f * size);
 	/* the sea */
 	shape_point(x - 80 * size, y + 340 * size);
 	for (i = 0; i <= 26; i++)
 		shape_point(x + (-80 + i * 16) * size, y + (220 + 5 * sinf(i * 1.1f + turn)) * size);
 	shape_point(x + 336 * size, y + 340 * size);
-	shape_fill(BAND);
+	shape_fill(INK);
 }
 
 /* it never changes: drawn once, four times as big, and kept */

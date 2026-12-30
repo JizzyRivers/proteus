@@ -58,5 +58,7 @@ uint64_t drive_room(const char *path);
 /* the debug monitor of a devkit is running (only in files_xbox.c). The network card is
 its own then: whoever starts it again cuts off the pc that is looking in */
 int monitor_there(void);
+/* how big the drive is, 0 if there is none. Like "F" (files_xbox.c) */
+uint64_t drive_size(char letter, uint64_t *free_);
 
 #endif

@@ -10,6 +10,7 @@ and one gets the picture of the picked game, so neither ever holds up the list. 
 #include "emulator.h"
 #include "pharos.h"
 #include "proteus.h"
+#include "ftp.h"
 #include "pads.h"
 #include "remote.h"
 
@@ -17,7 +18,10 @@ and one gets the picture of the picked game, so neither ever holds up the list. 
 #include <SDL_image.h>
 #include <hal/video.h>
 #include <hal/xbox.h>
+#include <lwip/netif.h>
+#include <nvnetdrv.h>
 #include <nxdk/mount.h>
+#include <nxdk/net.h>
 #include <stdio.h>
 #include <string.h>
 #include <windows.h>
@@ -29,6 +33,9 @@ and one gets the picture of the picked game, so neither ever holds up the list. 
 /* which game of which emulator was started, to be there again after it */
 #define PLACE_FILE "D:\\place.txt"
 #define LOG_FILE "D:\\pharos.log"
+/* its there when the ftp server has to stay closed, or when pcs may write on C: */
+#define NO_FTP_FILE "D:\\noftp.txt"
+#define OPEN_C_FILE "D:\\openc.txt"
 enum { TRIGGER = 12000, SETTLE = 90, NOTICE_TIME = 3000, REPEAT_AFTER = 350, REPEAT_EVERY = 70 };
 
 static const struct { char letter; int partition; } drives[] =
@@ -100,6 +107,9 @@ static int mounter(void *unused)
 		if (!nxIsDriveMounted(drives[i].letter))
 			nxMountDrive(drives[i].letter, device);
 	}
+	/* (only for the ftp server) */
+	if (!nxIsDriveMounted('C'))
+		nxMountDrive('C', "\\Device\\Harddisk0\\Partition2\\");
 	drives_time = GetTickCount() - start;
 	drives_ready = 1;
 	remote_busy(0);
@@ -111,6 +121,117 @@ static void wait_for_drives(void)
 {
 	while (!drives_ready)
 		Sleep(20);
+}
+
+/* ---------- the network, n how the console is */
+
+extern struct netif *g_pnetif;
+enum { CABLE = 1, SMC = 0x20, CPU_HEAT = 9, BOARD_HEAT = 10 };
+static char ftp_drives[DRIVES + 2];
+static volatile int net_there;
+static int files_came;
+
+/* the drives come first: both at once would only make both slow */
+static int watcher(void *unused)
+{
+	ftp_settings settings = { .port = 21, .user = "xbox", .password = "xbox", .drives = ftp_drives };
+	uint64_t all, left;
+	ULONG heat;
+	MM_STATISTICS memory;
+	int i, count, turn = 0, asked = 0, serving = 0;
+
+	(void)unused;
+	wait_for_drives();
+	for (i = -1, count = 0; i < DRIVES; i++)
+		if (drive_size(i < 0 ? 'C' : drives[i].letter, &left))
+			ftp_drives[count++] = i < 0 ? 'C' : drives[i].letter;
+	if (monitor_there())
+		now.trouble = "debug mode has it";
+	for (;; Sleep(500), turn++)
+	{
+		if (!monitor_there())
+		{
+			if (!(PhyGetLinkState(TRUE) & CABLE))
+			{
+				net_there = 0;
+				now.trouble = "the cable is not in";
+			}
+			else if (!asked)
+			{
+				now.trouble = "asking the router";
+				/* (when that does not answer it goes on asking by itself) */
+				nxNetInit(NULL);
+				asked = 1;
+			}
+			else if (!(net_there = g_pnetif && !ip4_addr_isany_val(*netif_ip4_addr(g_pnetif))))
+				now.trouble = "the router does not answer";
+			if (net_there && !serving)
+			{
+				settings.locked = file_exists(OPEN_C_FILE) ? "" : "C";
+				serving = ftp_start(&settings);
+				if (serving && file_exists(NO_FTP_FILE))
+					ftp_open(0);
+				remote_start(0);
+			}
+		}
+		if (!now.room || turn % 4)
+			continue;
+		/* (the 1.6 has no other way to ask than this chip, n the older ones have it too) */
+		if (HalReadSMBusValue(SMC, CPU_HEAT, FALSE, &heat) >= 0)
+			now.cpu = heat & 0xFF;
+		if (HalReadSMBusValue(SMC, BOARD_HEAT, FALSE, &heat) >= 0)
+			now.board = heat & 0xFF;
+		memset(&memory, 0, sizeof(memory));
+		memory.Length = sizeof(memory);
+		MmQueryStatistics(&memory);
+		now.memory = memory.AvailablePages / 256;
+		for (i = count = 0; ftp_drives[i] && count < (int)(sizeof(now.drive) / sizeof(now.drive[0])); i++)
+			if ((all = drive_size(ftp_drives[i], &left)))
+			{
+				now.drive[count].letter = ftp_drives[i];
+				now.drive[count].free = left >> 20;
+				now.drive[count++].all = all >> 20;
+			}
+		now.drives = count;
+	}
+}
+
+static void network_now(void)
+{
+	ftp_state state;
+
+	if (net_there)
+		snprintf(now.address, sizeof(now.address), "%s", ip4addr_ntoa(netif_ip4_addr(g_pnetif)));
+	else
+		now.address[0] = 0;
+	ftp_get(&state);
+	now.ftp = net_there && state.running;
+	now.ftp_people = state.people;
+	now.ftp_busy = state.sending + state.getting;
+	now.ftp_speed = state.speed / 1024;
+	strcpy(now.ftp_last, state.last);
+	if (state.getting)
+		files_came = 1;
+	else if (files_came && !state.people)
+	{
+		files_came = 0;
+		if (!now.looking)
+			notice("files came in. START n look for new things");
+	}
+}
+
+/* 1 when nothing comes in, or when they press it once more anyway */
+static int may_leave(void)
+{
+	static DWORD asked;
+	ftp_state state;
+
+	ftp_get(&state);
+	if (!state.getting || (asked && GetTickCount() - asked < 5000))
+		return 1;
+	asked = GetTickCount();
+	notice("a pc is still sending files. again to do it anyway");
+	return 0;
 }
 
 /* ---------- the picture and the words of the picked one */
@@ -519,6 +640,8 @@ static int device_path(const char *path, char *device, int size)
 {
 	int i;
 
+	if (path[0] == 'C')
+		return snprintf(device, size, "\\Device\\Harddisk0\\Partition2%s", path + 2) < size;
 	for (i = 0; i < DRIVES - 1 && drives[i].letter != path[0]; i++)
 		;
 	return snprintf(device, size, "\\Device\\Harddisk0\\Partition%d%s", drives[i].partition, path + 2) < size;
@@ -583,7 +706,7 @@ static void start_folder(const char *folder, void (*before)(void))
 	snprintf(path, sizeof(path), "%s\\default.xbe", folder);
 	if (!file_exists(path))
 	{
-		notice("its gone. START goes over the drives again");
+		notice("its gone. START n look for new things");
 		return;
 	}
 	if (!is_xbe(path))
@@ -818,7 +941,7 @@ static void start(void)
 {
 	const program *one = picked();
 
-	if (!one)
+	if (!one || !may_leave())
 		return;
 	if (here == &emulator_has)
 		play(one);
@@ -874,6 +997,101 @@ static void press_gallery(int button)
 	}
 }
 
+/* a file that says yes by being there. 0: could not */
+static int set_file(const char *path, int there)
+{
+	file out;
+
+	if (!there)
+		return DeleteFileA(path) || !file_exists(path);
+	if (!(out = file_create(path)))
+		return 0;
+	file_close(out);
+	return 1;
+}
+
+static void open_room(void)
+{
+	now.room = 1;
+	now.room_row = 0;
+	now.room_state[ROOM_FTP] = file_exists(NO_FTP_FILE) ? "off" : "on";
+	now.room_state[ROOM_LOCK] = file_exists(OPEN_C_FILE) ? "open" : "locked";
+}
+
+static void press_room(int button)
+{
+	int on;
+
+	switch (button)
+	{
+	case SDL_CONTROLLER_BUTTON_DPAD_UP: now.room_row = (now.room_row + ROOM_ROWS - 1) % ROOM_ROWS; return;
+	case SDL_CONTROLLER_BUTTON_DPAD_DOWN: now.room_row = (now.room_row + 1) % ROOM_ROWS; return;
+	case SDL_CONTROLLER_BUTTON_B:
+	case SDL_CONTROLLER_BUTTON_START: now.room = 0; return;
+	case SDL_CONTROLLER_BUTTON_A: break;
+	default: return;
+	}
+	/* (never while the drives wake up, that can end in error 21) */
+	if (now.room_row >= ROOM_RESTART && !drives_ready)
+	{
+		notice("one sec, the drives r still waking up");
+		return;
+	}
+	if (now.room_row >= ROOM_RESTART && !may_leave())
+		return;
+	switch (now.room_row)
+	{
+	case ROOM_SCAN:
+		now.room = 0;
+		look();
+		break;
+	case ROOM_FTP:
+		on = now.room_state[ROOM_FTP][1] == 'f';
+		if (!set_file(NO_FTP_FILE, !on))
+			notice("could not write that down, is this a disc?");
+		ftp_open(on);
+		now.room_state[ROOM_FTP] = on ? "on" : "off";
+		break;
+	case ROOM_LOCK:
+		on = now.room_state[ROOM_LOCK][0] == 'l';
+		if (!set_file(OPEN_C_FILE, on))
+			notice("could not write that down, is this a disc?");
+		ftp_lock(on ? "" : "C");
+		now.room_state[ROOM_LOCK] = on ? "open" : "locked";
+		break;
+	case ROOM_RESTART:
+		black();
+		HalReturnToFirmware(HalRebootRoutine);
+		break;
+	case ROOM_OFF:
+		black();
+		HalInitiateShutdown();
+		for (;;)
+			Sleep(1000);
+	}
+}
+
+/* what somebody asked for by ftp */
+static void take_wish(void)
+{
+	char path[PATH_SIZE + 20], device[PATH_SIZE + 60];
+	int what;
+
+	if (!drives_ready || !(what = ftp_wish(path, sizeof(path))))
+		return;
+	/* (the answer goes out first) */
+	Sleep(300);
+	if (what == FTP_START && (!is_xbe(path) || !device_path(path, device, sizeof(device))))
+		return;
+	black();
+	if (what == FTP_START)
+		XLaunchXBE(device);
+	else if (what == FTP_RESTART)
+		HalReturnToFirmware(HalRebootRoutine);
+	else
+		HalInitiateShutdown();
+}
+
 static void press(int button)
 {
 	program *one;
@@ -889,6 +1107,11 @@ static void press(int button)
 	if (now.gallery)
 	{
 		press_gallery(button);
+		return;
+	}
+	if (now.room)
+	{
+		press_room(button);
 		return;
 	}
 	if (now.typing)
@@ -957,13 +1180,14 @@ static void press(int button)
 	case SDL_CONTROLLER_BUTTON_START:
 		if (now.inside)
 		{
-			start_folder(inside.folder, mark_emulator);
+			if (may_leave())
+				start_folder(inside.folder, mark_emulator);
 		}
 		else
-			look();
+			open_room();
 		break;
 	case SDL_CONTROLLER_BUTTON_BACK:
-		leaving = 1;
+		leaving = may_leave();
 		if (!drives_ready)
 			notice("one sec, the drives r still waking up");
 		break;
@@ -1016,7 +1240,7 @@ static void scroll(void)
 	DWORD time = GetTickCount();
 	int step;
 
-	if (now.looking || now.gallery || !here->shown_count || left == right)
+	if (now.looking || now.gallery || now.room || !here->shown_count || left == right)
 	{
 		way = 0;
 		return;
@@ -1063,7 +1287,7 @@ int main(void)
 	IMG_Init(IMG_INIT_JPG | IMG_INIT_PNG);
 	lock = SDL_CreateMutex();
 	wanted_now = SDL_CreateSemaphore(0);
-	remote_start(1);
+	SDL_CreateThread(watcher, "watcher", NULL);
 	SDL_CreateThread(librarian, "librarian", NULL);
 	if (library_load(here, LIST_FILE))
 		library_load_marks(here, MARKS_FILE);
@@ -1085,6 +1309,10 @@ int main(void)
 	{
 		take_buttons();
 		scroll();
+		network_now();
+		/* (files that move get all the time they want, the screen takes what is left) */
+		SetThreadPriority(GetCurrentThread(), now.ftp_busy ? THREAD_PRIORITY_BELOW_NORMAL : THREAD_PRIORITY_NORMAL);
+		take_wish();
 		if (now.looking)
 			now.found = now.inside ? emulator_has.count : drives_have.count;
 		if (look_done)

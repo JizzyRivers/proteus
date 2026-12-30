@@ -158,3 +158,14 @@ int monitor_there(void)
 			return 1;
 	return 0;
 }
+
+uint64_t drive_size(char letter, uint64_t *free_)
+{
+	char root[4] = { letter, ':', '\\', 0 };
+	ULARGE_INTEGER room, all;
+
+	if (!GetDiskFreeSpaceExA(root, &room, &all, NULL))
+		return 0;
+	*free_ = room.QuadPart;
+	return all.QuadPart;
+}

@@ -26,7 +26,7 @@ static void shot(const pharos_view *v, const char *name)
 	int i;
 
 	for (i = 0; i < 50; i++)
-		pharos_draw(v, 5000 + i * 20);
+		pharos_draw(v, 5000 + i * 40);
 	printf("%-10s %.3f ms\n", name, (clock() - start) * 20.0 / CLOCKS_PER_SEC);
 	snprintf(path, sizeof(path), "%s/%s.bmp", folder, name);
 	if (!(out = fopen(path, "wb")))
@@ -46,7 +46,7 @@ static void icon(void)
 	FILE *out;
 	int y;
 
-	rectangle(0, 0, WIDTH, HEIGHT, SHEET);
+	rectangle(0, 0, WIDTH, HEIGHT, INSET);
 	emblem_pharos(0, 0, 1, 0.6f);
 	snprintf(path, sizeof(path), "%s/icon.bmp", folder);
 	if (!(out = fopen(path, "wb")))
@@ -93,6 +93,19 @@ int main(int count, char **words)
 	v.shelf = SHELF_KIND;
 	library_show(&all, v.shelf, "");
 	shot(&v, "games");
+	for (i = 0; i < KINDS; i++)
+	{
+		char name[8];
+
+		v.shelf = SHELF_KIND + i, v.row = 0;
+		library_show(&all, v.shelf, "");
+		snprintf(name, sizeof(name), "kind%d", i);
+		stopped = v.art_wide, v.art_wide = 0;
+		shot(&v, name);
+		v.art_wide = stopped;
+	}
+	v.shelf = SHELF_KIND;
+	library_show(&all, v.shelf, "");
 	v.row = all.shown_count / 2;
 	v.art_wide = 0;
 	memset(&v.it, 0, sizeof(v.it));
@@ -115,5 +128,27 @@ int main(int count, char **words)
 	v.gallery = 0, v.inside = 0;
 	v.looking = v.can_stop = 1, v.found = 812, v.what = "G:\\Games";
 	shot(&v, "looking");
+	v.looking = 0;
+	v.gallery = 1, v.reading = 0, v.pages = 5, v.page = 2, v.caption = "screenshot", v.shelf = SHELF_ALL, v.search[0] = 0;
+	{
+		static uint32_t big[480 * 330];
+
+		for (i = 0; i < 480 * 330; i++)
+			big[i] = mix(0x204060, 0xC0D0A0, (float)(i / 480) / 330);
+		library_show(&all, v.shelf, "");
+		v.big = big, v.big_wide = 480, v.big_high = 330;
+		shot(&v, "gallery");
+	}
+	v.gallery = 0, v.room = 1, v.room_row = 1;
+	strcpy(v.address, "192.168.1.50");
+	v.ftp = v.ftp_busy = 1, v.ftp_people = 3, v.ftp_speed = 9216 + 300;
+	strcpy(v.ftp_last, "a long name of some game on it.iso");
+	v.room_state[ROOM_FTP] = "on", v.room_state[ROOM_LOCK] = "locked";
+	v.cpu = 48, v.board = 39, v.memory = 41, v.drives = 4;
+	v.drive[0].letter = 'C', v.drive[0].all = 500, v.drive[0].free = 100;
+	v.drive[1].letter = 'E', v.drive[1].all = 4880, v.drive[1].free = 2100;
+	v.drive[2].letter = 'F', v.drive[2].all = 1900000, v.drive[2].free = 700000;
+	v.drive[3].letter = 'G', v.drive[3].all = 1900000, v.drive[3].free = 31000;
+	shot(&v, "room");
 	return 0;
 }
