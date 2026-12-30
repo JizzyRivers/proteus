@@ -122,7 +122,7 @@ static int extras(int count, char **words)
 	return 0;
 }
 
-/* update <recomps folder>: from the folder UPDATE_WEB, the links are in it as names with _ for / : and % */
+/* update <recomps folder>: from the folder UPDATE_WEB, the links are in it as names with _ for / : % and ? */
 static int get(const char *link, const char *path)
 {
 	char from[1000], *at, text[4096];
@@ -132,7 +132,7 @@ static int get(const char *link, const char *path)
 	printf("get %s\n", link);
 	snprintf(from, sizeof(from), "%s/%s", getenv("UPDATE_WEB"), link + 8);
 	for (at = from + strlen(getenv("UPDATE_WEB")) + 1; *at; at++)
-		if (strchr("/:%", *at))
+		if (strchr("/:%?", *at))
 			*at = '_';
 	if (!(in = fopen(from, "rb")))
 		return 0;

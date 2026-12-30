@@ -14,12 +14,14 @@ UPDATE.C: see update.h */
 #include <string.h>
 
 /* the same as recomp.c, for the ones it takes */
+#define IN_RELEASE "release:"
 enum { INI = 4096, ANSWER = 256 * 1024, NAME = 40, LINK = 700, WHERE = 200 };
 
 typedef struct
 {
 	char repo[100], version[NEWEST_VERSION], file[NAME + 1];
 	int patches, whole;
+	int early;	/* its pre-releases count too: some people only make those */
 	char patch[RECOMP_PATCHES][NAME + 1];
 	char from[RECOMP_PATCHES][WHERE];	/* where that one is in the repo, "" for the release */
 } about;
@@ -107,6 +109,8 @@ static int read_about(about *to, const char *text)
 			strcpy(to->file, value);
 		else if (is_key(text, "xbe", value, sizeof(value)))
 			to->whole = 1;
+		else if (is_key(text, "early", value, sizeof(value)))
+			to->early = !strcmp(value, "yes");
 		else if (is_key(text, "from", value, sizeof(value)) && froms < RECOMP_PATCHES)
 			strcpy(from[froms++], value);
 		else if (is_key(text, "patch", value, sizeof(value)))
@@ -162,6 +166,127 @@ static int add_path(char *link, int size, const char *path)
 	}
 	link[at] = 0;
 	return 1;
+}
+
+/* is that name what the pattern says? A * is any number of letters, also none */
+static int fits(const char *name, const char *pattern)
+{
+	const char *star = 0, *from = 0;
+
+	while (*name)
+	{
+		if (*pattern == '*')
+		{
+			star = pattern++;
+			from = name;
+		}
+		else if (*pattern == *name)
+		{
+			pattern++;
+			name++;
+		}
+		else if (star)
+		{
+			pattern = star + 1;
+			name = ++from;
+		}
+		else
+			return 0;
+	}
+	while (*pattern == '*')
+		pattern++;
+	return !*pattern;
+}
+
+/* the one file of the release that is called like that */
+static int find_file(const char *answer, const char *pattern, char *name, int size)
+{
+	static const char key[] = "\"browser_download_url\"";
+	const char *at = answer, *end, *last;
+	int found = 0;
+
+	while ((at = strstr(at, key)))
+	{
+		at += sizeof(key) - 1;
+		at += strspn(at, " \t\r\n:");
+		if (*at++ != '"')
+			continue;
+		end = at + strcspn(at, "\"");
+		for (last = end; last > at && last[-1] != '/'; last--)
+			;
+		if (end - last >= size)
+			continue;
+		if (found)
+		{
+			/* (two of them: no telling which) */
+			char other[WHERE];
+
+			memcpy(other, last, (size_t)(end - last));
+			other[end - last] = 0;
+			if (fits(other, pattern))
+				return 0;
+			continue;
+		}
+		memcpy(name, last, (size_t)(end - last));
+		name[end - last] = 0;
+		found = name[0] && fits(name, pattern) && strspn(name,
+			"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-") == strlen(name);
+	}
+	return found;
+}
+
+typedef struct { file zip; const char *pattern, *to; int found, good; } inside;
+
+static int take_out(void *with, const char *name, const unzip_entry *entry)
+{
+	inside *work = with;
+	uint8_t *data;
+	file to;
+
+	if (!fits(name, work->pattern) || work->found++)
+		return 1;
+	data = entry->size && entry->size <= 16 * 1024 * 1024 ? malloc(entry->size) : 0;
+	if (data && unzip_read(work->zip, entry, data, entry->size) && (to = file_create(work->to)))
+	{
+		work->good = file_write(to, data, entry->size);
+		work->good = file_close(to) && work->good;
+	}
+	free(data);
+	return 1;
+}
+
+/* from = ... release:pattern or release:pattern|pattern inside. had is the .zip that is in new\zip.tmp already:
+often there is one patch in it for each version of the game */
+static int get_named(const about *is, const char *tag, const char *answer, const char *from, const char *new,
+	const char *to, char had[WHERE], update_get get)
+{
+	char link[LINK], pattern[WHERE], name[WHERE], zip[PATH_SIZE], *in;
+	inside work = { 0, 0, to, 0, 0 };
+
+	strcpy(pattern, from + strlen(IN_RELEASE));
+	if ((in = strchr(pattern, '|')))
+		*in++ = 0;
+	if (!find_file(answer, pattern, name, sizeof(name)))
+		return 0;
+	snprintf(link, sizeof(link), "https://github.com/%s/releases/download/%s/%s", is->repo, tag, name);
+	if (!in)
+		return get(link, to);
+	if (!put(zip, sizeof(zip), new, "zip.tmp"))
+		return 0;
+	if (strcmp(had, name))
+	{
+		had[0] = 0;
+		if (!get(link, zip))
+			return 0;
+		strcpy(had, name);
+	}
+	work.pattern = in;
+	if (!(work.zip = file_open(zip)))
+		return 0;
+	if (!unzip_list(work.zip, take_out, &work))
+		work.good = 0;
+	file_close(work.zip);
+	return work.good && work.found == 1;
 }
 
 static void throw_away(const char *folder)
@@ -250,7 +375,7 @@ static int write_ini(const char *path, const char *text, const char *version, co
 /* 1: there is a whole new one in new */
 static int fetch_one(const char *folder, update_get get)
 {
-	char path[PATH_SIZE], new[PATH_SIZE], link[LINK], tag[60], version[NEWEST_VERSION];
+	char path[PATH_SIZE], new[PATH_SIZE], link[LINK], tag[60], version[NEWEST_VERSION], had[WHERE] = "";
 	char *mine, *theirs = 0, *answer = 0;
 	about *old = malloc(sizeof(*old) * 2), *is = old ? old + 1 : 0;
 	int i, good, missing;
@@ -262,7 +387,8 @@ static int fetch_one(const char *folder, update_get get)
 	{
 		/* (half of one from the last time) */
 		throw_away(new);
-		snprintf(link, sizeof(link), "https://api.github.com/repos/%s/releases/latest", old->repo);
+		snprintf(link, sizeof(link), "https://api.github.com/repos/%s/releases%s", old->repo,
+			old->early ? "?per_page=1" : "/latest");
 		good = folder_make(new) && put(path, sizeof(path), new, "answer.tmp") && get(link, path)
 			&& (answer = all_of(path, ANSWER)) && read_tag(answer, tag, version)
 			&& (missing || newest_newer(version, old->version));
@@ -280,6 +406,12 @@ static int fetch_one(const char *folder, update_get get)
 	good = theirs && read_about(is, theirs) && !strcmp(is->file, old->file) && !strcmp(is->repo, old->repo);
 	for (i = 0; good && i < is->patches; i++)
 	{
+		if (!strncmp(is->from[i], IN_RELEASE, strlen(IN_RELEASE)))
+		{
+			good = put(path, sizeof(path), new, is->patch[i])
+				&& get_named(is, tag, answer, is->from[i], new, path, had, get);
+			continue;
+		}
 		if (is->from[i][0])
 		{
 			snprintf(link, sizeof(link), "https://raw.githubusercontent.com/%s/%s/", is->repo, tag);
@@ -295,6 +427,8 @@ static int fetch_one(const char *folder, update_get get)
 
 		good = put(path, sizeof(path), new, "ini.tmp") && put(last, sizeof(last), new, "recomp.ini") && file_move(path, last);
 		if (put(path, sizeof(path), new, "answer.tmp"))
+			file_delete(path);
+		if (had[0] && put(path, sizeof(path), new, "zip.tmp"))
 			file_delete(path);
 	}
 	if (!good && old && mine)

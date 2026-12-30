@@ -38,7 +38,7 @@ files = {'default.xbe': Path('out/launcher/default.xbe').read_bytes(),
                                   ('LICENSE', 'fonts/Archivo-OFL.txt', 'fonts/Rakkas-OFL.txt',
                                                'src/bearssl/LICENSE.txt')),
          'patches/README.md': Path('docs/PATCHES.md').read_bytes()}
-for folder in map(Path, ['out/downloads/tsfp', 'out/downloads/bfdx', 'out/downloads/gddx', 'recomps/vccrystal', *others]):
+for folder in map(Path, ['out/downloads/tsfp', 'out/downloads/bfdx', 'out/downloads/gddx', 'recomps/vccrystal', 'recomps/swrotscoop', 'recomps/sa-ps2', 'recomps/petitcopter', *others]):
     for one in folder.iterdir():
         files[f'recomps/{folder.name}/{one.name}'] = one.read_bytes()
 for path, data in files.items():        # what the launcher would refuse

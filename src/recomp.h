@@ -29,6 +29,8 @@ typedef struct
 	/* path is somebody's .jmp: for the xbe with one of these codes. What it makes is only known once it was
 	put in one, and that was the one with the code made_of */
 	int jmp, crcs;
+	/* the same, but path is an .xdelta (vcdiff.h). sure: game_hash is of the whole xbe it is for, all of it */
+	int delta, sure;
 	uint32_t crc[8], made_of;
 	char path[PATH_SIZE];
 } recomp_patch;
@@ -155,5 +157,8 @@ int recomp_own(const recomp_install *install, const char *name, uint32_t more, u
 int recomp_pieces(const recomp_patch *patch, void *with, int (*put)(void *with, uint32_t at, const uint8_t *data, uint32_t length));
 
 const char *recomp_error(int error);
+
+/* patch->path, a .jmp or .xdelta, into an xbe in memory. data can move and grow */
+int recomp_put(const recomp_patch *patch, uint8_t **data, uint32_t *size);
 
 #endif

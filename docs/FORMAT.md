@@ -26,13 +26,15 @@ next = the pal version
 | `play` | what ur version is called, shows up as "play TimeSplitters DX". 22 letters fit |
 | `version` | numbers n dots, like `10` or `0.5`. proteus tells people when the store knows a higher one for the same `play` |
 | `file` | the xbe it makes next to `default.xbe`. letters, numbers, `. _ -`, ends in `.xbe`, 38 max. never `default.xbe` or `default-original.xbe`. **pick a name the game doesnt already use, it gets overwritten** |
-| `patch` | one per retail version of the game, up to 8. a `.rcp`, or somebodys `.jmp` with a version code in it |
+| `patch` | one per retail version of the game, up to 8. a `.rcp`, somebodys `.jmp` with a version code in it, or an `.xdelta` |
 | `instead` | words that are in the notes of a patch thats the same thing as this, like `Crystal Edition`. then that patch dont show up a second time in the patches |
 | `feature` | one thing thats in it, up to 6 of these. X on the games page shows them. about 34 letters fit |
 | `next` | one thing ur working on, up to 4. only put stuff here ur really gonna do |
 
 | `repo` | `who/what` on github. proteus looks there for new versions, see below |
 | `from` | `us.rcp some/folder/a long name.JMP`: that patch isnt in the release, its this file in the repo |
+| `from` | `a.xdelta release:their-mod_v*.xdelta`: its in the release but called somethin else, `*` is anything. `a.xdelta release:their-mod-v*.zip\|*/usa/default.xbe.xdelta`: its inside a zip of the release. just one file can fit or it takes none |
+| `early` | `yes`: pre-releases count too, for people who only make those. say in a `feature` that its an early one |
 
 the whole file has to stay under 4 kb. proteus 0.4 n older skip `feature` n `next`
 
@@ -81,6 +83,19 @@ sha256 = <sha-256 of myrecomp.xbe>
 ## a big `.jmp` as a version
 
 some patches are more like a whole new version of the game. put the `.jmp` in the folder like it is n say `patch = that.jmp`, then its on the games list with a name n all that. it needs the crc of the retail xbe in it. ask whoever made it before u share it like that
+
+## an `.xdelta` as a version
+
+most mods come as one. it dont say what game its for so u gotta, n that line goes before its `patch`:
+
+```
+title = 54540082
+patch = usa.xdelta
+title = 54540086
+patch = eur.xdelta
+```
+
+xdelta3 puts checksums in it, so on the wrong xbe it just doesnt fit. made without em (`-n`)? then put `original = <sha-256 of the xbe its for>` before the `patch` too. no second compression in it (`-S none`) n no lzma. it has to be ok w whoever made it: a open license on their repo or they said yes
 
 ## what ur xbe has to do
 

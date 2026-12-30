@@ -2027,6 +2027,35 @@ static int put_piece(void *with, uint32_t at, const uint8_t *data, uint32_t leng
 	return at <= xbe->size && length <= xbe->size - at && change(xbe, at, data, length, xbe->base - 1);
 }
 
+/* what an .xdelta makes of it, in the pieces that are different: so the patches know what is taken */
+static int put_delta(body *xbe, const recomp_patch *base)
+{
+	uint8_t *made = malloc(xbe->size);
+	uint32_t size = xbe->size, at, last, end;
+	int good = made != 0;
+
+	if (good)
+		memcpy(made, xbe->data, size);
+	good = good && recomp_put(base, &made, &size) && size <= xbe->room;
+	if (good && size > xbe->size)
+		memset(xbe->data + xbe->size, 0, size - xbe->size);
+	if (good)
+		xbe->size = size;
+	for (at = 0; good && at < size; at = end)
+	{
+		for (; at < size && made[at] == xbe->data[at]; at++)
+			;
+		/* (one that is close by goes in the same piece, like tools/make_patch.py does it) */
+		for (last = end = at; end < size && end - last <= 8; end++)
+			if (made[end] != xbe->data[end])
+				last = end;
+		if (at < size)
+			good = put_piece(xbe, at, made + at, last + 1 - at);
+	}
+	free(made);
+	return good;
+}
+
 /* the recomp goes in first, as if it was the first of the patches */
 static int put_base(body *xbe, const recomp_patch *base, int row)
 {
@@ -2040,7 +2069,9 @@ static int put_base(body *xbe, const recomp_patch *base, int row)
 	int good;
 
 	xbe->base = row + 1;
-	if (base->jmp)
+	if (base->delta)
+		good = put_delta(xbe, base);
+	else if (base->jmp)
 	{
 		if ((from = file_open(base->path)))
 		{
