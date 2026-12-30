@@ -4,7 +4,7 @@ proteus as a whole dash. the lighthouse, it shows u everything thats on the isla
 
 **super early.** it aint in any release. it starts like any other app, keep ur own dash as the one the xbox boots into
 
-**known problem:** on a real xbox a restart or startin somethin right after it looked for new things went wrong a few times: error 21, or it came back w no network. way better than it was but not gone. give it half a minute after it looked, n if it happens turn the xbox off n on
+**known problem:** once, after a restart on a real xbox, it came back w no network n i dont know why yet. it tries to fix that by itself now, but it hasnt happened again so thats not proven. if u see it turn the xbox off n on n tell me. the error 21 when u restarted right after it looked for new things should be fixed: 14 restarts in a row at the worst moment n all of em came back
 
 ## wat works
 
