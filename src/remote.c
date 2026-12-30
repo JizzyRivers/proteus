@@ -31,18 +31,20 @@ REMOTE.C: see remote.h. Port 7310, one line of words per connection:
 enum { PORT = 7310, QUEUE = 16, CHUNK = 16384 };
 
 extern struct netif *g_pnetif;
-static volatile int queue[QUEUE], put_in, taken_out, wanted;
-static uint8_t *picture;
+/* the buttons on their way. In debug mode there is no network for us, but the monitor
+can write in here, n read the picture: tools/monitor.py finds it by its first 8 letters */
+static struct { char magic[8]; volatile int queue[QUEUE], put_in, taken_out; uint8_t *volatile picture; volatile int wanted; } box = { .magic = "PRREMOTE" };
+
 static SDL_sem *painted;
 static char chunk[CHUNK];
 char remote_state[256];
 
 void remote_painted(void)
 {
-	if (!wanted)
+	if (!box.wanted || (!box.picture && !(box.picture = malloc(sizeof(canvas)))))
 		return;
-	memcpy(picture, canvas, sizeof(canvas));
-	wanted = 0;
+	memcpy(box.picture, canvas, sizeof(canvas));
+	box.wanted = 0;
 	SDL_SemPost(painted);
 }
 
@@ -50,10 +52,10 @@ int remote_button(void)
 {
 	int button;
 
-	if (taken_out == put_in)
+	if (box.taken_out == box.put_in)
 		return -1;
-	button = queue[taken_out % QUEUE];
-	taken_out++;
+	button = box.queue[box.taken_out % QUEUE];
+	box.taken_out++;
 	return button;
 }
 
@@ -115,18 +117,16 @@ static void serve(int line)
 	words[length] = 0;
 	if (!strcmp(words, "shot"))
 	{
-		if (!picture && !(picture = malloc(sizeof(canvas))))
-			return;
-		wanted = 1;
+		box.wanted = 1;
 		if (!SDL_SemWaitTimeout(painted, 3000))
-			send_all(line, picture, sizeof(canvas));
+			send_all(line, box.picture, sizeof(canvas));
 	}
 	else if (sscanf(words, "press %d", &size) == 1)
 	{
-		if (put_in - taken_out < QUEUE)
+		if (box.put_in - box.taken_out < QUEUE)
 		{
-			queue[put_in % QUEUE] = size;
-			put_in++;
+			box.queue[box.put_in % QUEUE] = size;
+			box.put_in++;
 		}
 		say(line, "ok");
 	}
@@ -187,7 +187,8 @@ static int listener(void *own_net)
 void remote_start(int own_net)
 {
 	painted = SDL_CreateSemaphore(0);
-	SDL_CreateThread(listener, "remote", own_net ? (void *)1 : NULL);
+	if (!monitor_there())
+		SDL_CreateThread(listener, "remote", own_net ? (void *)1 : NULL);
 }
 
 #endif

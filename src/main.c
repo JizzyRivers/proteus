@@ -11,6 +11,7 @@ test/testgame on E:, so all of it can be tried without a real game. */
 #include "linking.h"
 #include "newest.h"
 #include "recomp.h"
+#include "pads.h"
 #include "remote.h"
 #include "screens.h"
 #include "sound.h"
@@ -131,7 +132,7 @@ static int next_button(void)
 		mute();
 	else if (sent >= 0)
 		return sent;
-	while (SDL_PollEvent(&event))
+	while (pads_ready() && SDL_PollEvent(&event))
 	{
 		if (event.type == SDL_CONTROLLERDEVICEADDED && !pad)
 			pad = SDL_GameControllerOpen(event.cdevice.which);
@@ -357,6 +358,7 @@ every image too */
 static void look(int how)
 {
 	char root[4] = "E:";
+	ULARGE_INTEGER all;
 	int i;
 
 	now.screen = LOOKING;
@@ -373,12 +375,18 @@ static void look(int how)
 	if (!now.found)
 	{
 		now.can_stop = 1;
+		now.looked[0] = 0;
+		recomps_seen = 0;
 		for (i = 0; i < DRIVES && now.recomps && !stopped; i++)
 		{
 			root[0] = drives[i].letter;
+			if (GetDiskFreeSpaceExA(root, NULL, &all, NULL) && all.QuadPart)
+				snprintf(now.looked + strlen(now.looked), sizeof(now.looked) - strlen(now.looked), "%s%c", i ? " " : "", drives[i].letter);
 			now.found = recomps_find(list, now.recomps, root, how == 2, installs, now.found, INSTALLS, draw_progress);
 		}
 		now.can_stop = 0;
+		now.seen = recomps_seen;
+		now.halfway = stopped;
 	}
 	now.found = recomps_tidy(installs, now.found);
 	if (!stopped)
@@ -1214,6 +1222,8 @@ static void press(int button)
 			choose(now.actions[now.row]);
 		else if (now.screen == GAMES && rows)
 			open_game(now.row);
+		else if (now.screen == GAMES)
+			look(1);
 		break;
 	}
 	count_room(0);
@@ -1291,23 +1301,26 @@ int main(void)
 	DWORD started, tried;
 
 	screen_start();
-	SDL_Init(SDL_INIT_GAMECONTROLLER);
-	for (i = 0; i < DRIVES; i++)
-	{
-		snprintf(device, sizeof(device), "\\Device\\Harddisk0\\Partition%d\\", drives[i].partition);
-		if (!nxIsDriveMounted(drives[i].letter))
-			nxMountDrive(drives[i].letter, device);
-	}
+	pads_start();
 	now.big_memory = memory_pages() > 0x4000;
 	now.muted = file_exists(MUTE_FILE);
 	now.resting = patches_resting(STOCK_FILE);
 	sound_start(now.muted);
 	lock = SDL_CreateMutex();
 	now.screen = LOOKING;
+	now.what = "waking up the drives";
 	give();
 	painter = SDL_CreateThread(paint, "painter", NULL);
 	if (!painter)
 		XReboot();
+	/* (5 seconds for a partition of 2 TB, the kernel goes over the whole table of it:
+	so only now, when there is something to look at) */
+	for (i = 0; i < DRIVES; i++)
+	{
+		snprintf(device, sizeof(device), "\\Device\\Harddisk0\\Partition%d\\", drives[i].partition);
+		if (!nxIsDriveMounted(drives[i].letter))
+			nxMountDrive(drives[i].letter, device);
+	}
 #ifdef TEST_GAME
 	put_test_games();
 #endif

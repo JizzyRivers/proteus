@@ -71,7 +71,14 @@ int main(int count, char **words)
 	v.screen = LOOKING, v.can_stop = 1, v.found = 7;
 	shot(&v, "looking", 2400);
 	v.screen = GAMES, v.can_stop = 0, v.found = 0;
+	snprintf(v.looked, sizeof(v.looked), "E F");
 	shot(&v, "none", 1000);
+	v.seen = 1, v.recomps = 4;
+	shot(&v, "none_seen", 1000);
+	v.seen = 1533, v.recomps = 10, v.halfway = 1;
+	snprintf(v.looked, sizeof(v.looked), "E F G H I J K L M N");
+	shot(&v, "none_halfway", 1000);
+	v.halfway = 0;
 	v.found = 1;
 	shot(&v, "home", 1000);
 	v.found = 10, v.row = 4;

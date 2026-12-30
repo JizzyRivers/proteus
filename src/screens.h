@@ -21,6 +21,10 @@ typedef struct
 	const recomp *list;
 	const recomp_install *installs;
 	int recomps, bad, found;
+	/* for when nothing was found: the drives it looked on, like "E F", and how many
+	games there were that it has nothing for. halfway: it was stopped */
+	char looked[24];
+	int seen, halfway;
 	int screen, row, chosen;
 	int actions[ACTIONS], action_count;
 	int outcome;

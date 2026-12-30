@@ -160,9 +160,17 @@ static void add(library *all, const char *folder, int kind)
 	library_add(all, folder, name, kind);
 }
 
-void library_look(library *all, const char *drive, progress_call progress, int *stopped)
+static int startable(const char *folder)
 {
-	char root[PATH_SIZE], folder[PATH_SIZE], xbe[PATH_SIZE + 16], name[PATH_SIZE];
+	char xbe[PATH_SIZE + 16];
+
+	snprintf(xbe, sizeof(xbe), "%s" SLASH "default.xbe", folder);
+	return file_exists(xbe);
+}
+
+void library_look(library *all, const char *drive, int sure, progress_call progress, int *stopped)
+{
+	char root[PATH_SIZE], folder[PATH_SIZE], name[PATH_SIZE];
 	int i;
 
 	for (i = 0; i < PLACES_TO_LOOK && !*stopped; i++)
@@ -175,8 +183,7 @@ void library_look(library *all, const char *drive, progress_call progress, int *
 			/* (a path the Xbox could not start anyway) */
 			if (name[0] == '.' || snprintf(folder, sizeof(folder), "%s" SLASH "%s", root, name) >= (int)sizeof(folder))
 				continue;
-			snprintf(xbe, sizeof(xbe), "%s" SLASH "default.xbe", folder);
-			if (file_exists(xbe))
+			if (!sure || startable(folder))
 				add(all, folder, places_to_look[i].kind);
 			if (progress && progress(-1, root))
 			{
@@ -199,6 +206,20 @@ static int by_name(const void *a, const void *b)
 void library_finish(library *all)
 {
 	qsort(all->list, all->count, sizeof(all->list[0]), by_name);
+}
+
+int library_check(const library *all, int which) { return startable(all->list[which].folder); }
+
+int library_drop(library *all, const uint8_t *gone)
+{
+	int i, left = 0, had = all->count;
+
+	for (i = 0; i < had; i++)
+		if (!gone[i])
+			all->list[left++] = all->list[i];
+	all->count = left;
+	all->shown_count = 0;
+	return had - left;
 }
 
 /* ---------- the list on the drive: a line for each, "0F:\\Games\\That One" */
@@ -269,7 +290,7 @@ int library_load(library *all, const char *path)
 }
 
 /* first beside it, so there always is a whole one */
-typedef struct { file to; int good; char path[PATH_SIZE], beside[PATH_SIZE + 4]; } writing;
+typedef struct { file to; int good; uint32_t length; char path[PATH_SIZE], beside[PATH_SIZE + 4], waiting[8192]; } writing;
 
 static int begin_file(writing *out, const char *path)
 {
@@ -277,19 +298,33 @@ static int begin_file(writing *out, const char *path)
 	snprintf(out->beside, sizeof(out->beside), "%s.new", path);
 	out->to = file_create(out->beside);
 	out->good = out->to != 0;
+	out->length = 0;
 	return out->good;
 }
 
+static void write_waiting(writing *out)
+{
+	if (out->good && out->length)
+		out->good = file_write(out->to, out->waiting, out->length);
+	out->length = 0;
+}
+
+/* (every write is a turn of the drive: a list of 1500 took seconds, line by line) */
 static void put(writing *out, const char *words)
 {
-	if (out->good)
-		out->good = file_write(out->to, words, (uint32_t)strlen(words));
+	uint32_t length = (uint32_t)strlen(words);
+
+	if (out->length + length > sizeof(out->waiting))
+		write_waiting(out);
+	memcpy(out->waiting + out->length, words, length);
+	out->length += length;
 }
 
 static int end_file(writing *out)
 {
 	if (!out->to)
 		return 0;
+	write_waiting(out);
 	out->good = file_close(out->to) && out->good && file_move(out->beside, out->path);
 	if (!out->good)
 		file_delete(out->beside);

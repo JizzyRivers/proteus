@@ -49,7 +49,7 @@ int main(int count, char **words)
 	folder = words[1];
 	library_begin(&all);
 	for (i = 2; i < count; i++)
-		library_look(&all, words[i], 0, &stopped);
+		library_look(&all, words[i], 1, 0, &stopped);
 	library_finish(&all);
 	snprintf(path, sizeof(path), "%s/art.raw", folder);
 	if ((in = fopen(path, "rb")))

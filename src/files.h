@@ -55,4 +55,8 @@ int folder_remove(const char *path);
 /* free bytes on the drive that has this folder, 0 if there is no such drive */
 uint64_t drive_room(const char *path);
 
+/* the debug monitor of a devkit is running (only in files_xbox.c). The network card is
+its own then: whoever starts it again cuts off the pc that is looking in */
+int monitor_there(void);
+
 #endif

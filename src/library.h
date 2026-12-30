@@ -35,12 +35,19 @@ typedef struct
 	char letters[PROGRAM_LETTERS];
 } library;
 
-/* all of these folders on one drive, like "F:". stopped is set when progress said stop */
+/* all of these folders on one drive, like "F:". stopped is set when progress said stop.
+sure: only those with a default.xbe in it. That takes the drive 10 ms for each, so
+without it every folder is in, and library_check and library_drop do the rest later */
 void library_begin(library *all);
-void library_look(library *all, const char *drive, progress_call progress, int *stopped);
+void library_look(library *all, const char *drive, int sure, progress_call progress, int *stopped);
 /* one more, when it is not one of those: folder is what starts it */
 void library_add(library *all, const char *folder, const char *name, int kind);
 void library_finish(library *all);
+/* is there something to start in it? It only reads, so another thread can ask */
+int library_check(const library *all, int which);
+/* takes out the ones that gone is not 0 for, a byte for each. How many. shown is
+of no use after it, until library_show */
+int library_drop(library *all, const uint8_t *gone);
 
 /* the list of the last time: 0 if there is none that can be used */
 int library_load(library *all, const char *path);

@@ -12,6 +12,7 @@ and so on in it, it lists what is in there. */
 #include <string.h>
 
 static library all, again;
+static uint8_t gone[PROGRAMS];
 static int bad, tests;
 
 #define CHECK(what) do { tests++; if (!(what)) { bad++; printf("line %d: %s\n", __LINE__, #what); } } while (0)
@@ -66,7 +67,7 @@ int main(int count, char **words)
 	if (count > 2)
 	{
 		library_begin(&all);
-		library_look(&all, words[2], 0, &stopped);
+		library_look(&all, words[2], 1, 0, &stopped);
 		library_finish(&all);
 		for (i = 0; i < all.count; i++)
 			printf("%d|%s|%s\n", all.list[i].kind, all.list[i].name, all.list[i].folder);
@@ -97,9 +98,22 @@ int main(int count, char **words)
 	make(root, "Apps", "7 Tools", 1);
 	make(root, "Other", "Hidden", 1);
 	library_begin(&all);
-	library_look(&all, root, 0, &stopped);
+	/* first every folder, and then without what cannot be started: the same as at once */
+	library_look(&all, root, 0, 0, &stopped);
 	library_finish(&all);
-	CHECK(all.count == 6 && !all.full && !stopped);
+	CHECK(all.count == 7 && !stopped);
+	for (i = 0; i < all.count; i++)
+	{
+		gone[i] = !library_check(&all, i);
+		CHECK(gone[i] == !strcmp(all.list[i].name, "Not One"));
+	}
+	CHECK(library_drop(&all, gone) == 1 && all.count == 6);
+	library_begin(&again);
+	library_look(&again, root, 1, 0, &stopped);
+	library_finish(&again);
+	CHECK(again.count == 6 && !again.full && !stopped);
+	for (i = 0; i < 6; i++)
+		CHECK(!strcmp(all.list[i].folder, again.list[i].folder) && !strcmp(all.list[i].name, again.list[i].name) && all.list[i].kind == again.list[i].kind);
 	library_show(&all, SHELF_ALL, "");
 	CHECK(all.shown_count == 6 && row_of(&all, "7 Tools") == 0 && row_of(&all, "apple") == 1 && row_of(&all, "Zebra") == 5);
 	library_show(&all, SHELF_KIND + KIND_GAME, "");
@@ -154,7 +168,7 @@ int main(int count, char **words)
 	/* stopping, more played than it keeps, and more than fit */
 	stopped = 0;
 	library_begin(&all);
-	library_look(&all, root, stop_at_once, &stopped);
+	library_look(&all, root, 1, stop_at_once, &stopped);
 	CHECK(stopped && all.count < 6);
 	library_begin(&all);
 	out = file_create(path);

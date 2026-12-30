@@ -9,6 +9,7 @@ and one gets the picture of the picked game, so neither ever holds up the list. 
 #include "draw.h"
 #include "emulator.h"
 #include "pharos.h"
+#include "pads.h"
 #include "remote.h"
 
 #include <SDL.h>
@@ -77,6 +78,37 @@ static void notice(const char *words)
 {
 	snprintf(now.notice, sizeof(now.notice), "%s", words);
 	notice_since = GetTickCount();
+}
+
+/* ---------- the drives: the first touch of a partition of 2 TB takes 5 seconds, the
+kernel goes over the whole table of it. The list is on the screen before that */
+
+static volatile int drives_ready;
+static DWORD drives_time;
+
+static int mounter(void *unused)
+{
+	DWORD start = GetTickCount();
+	char device[40];
+	int i;
+
+	(void)unused;
+	for (i = 0; i < DRIVES; i++)
+	{
+		snprintf(device, sizeof(device), "\\Device\\Harddisk0\\Partition%d\\", drives[i].partition);
+		if (!nxIsDriveMounted(drives[i].letter))
+			nxMountDrive(drives[i].letter, device);
+	}
+	drives_time = GetTickCount() - start;
+	drives_ready = 1;
+	return 0;
+}
+
+/* (not for the main thread: that one says so and goes on) */
+static void wait_for_drives(void)
+{
+	while (!drives_ready)
+		Sleep(20);
 }
 
 /* ---------- the picture and the words of the picked one */
@@ -289,6 +321,7 @@ static int librarian(void *unused)
 {
 	(void)unused;
 	SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+	wait_for_drives();
 	for (;;)
 	{
 		details *card;
@@ -365,6 +398,11 @@ static void details_now(void)
 static volatile int stop_looking, look_done;
 static int looked_all;
 static DWORD look_time;
+/* the names of the folders are there in a moment, but to see what is in each of them
+takes the drive 10 ms. So the list is there first, n this goes on behind it */
+static volatile int checking, stop_checking, check_done;
+static uint8_t gone[PROGRAMS];
+static DWORD check_time;
 static char look_where[PATH_SIZE];
 
 static int look_progress(int percent, const char *what)
@@ -377,22 +415,43 @@ static int look_progress(int percent, const char *what)
 
 static int looker(void *unused)
 {
-	DWORD start = GetTickCount();
+	DWORD start;
 	char drive[3] = "E:";
 	int i, stopped = 0;
 
 	(void)unused;
+	if (!drives_ready)
+		look_progress(-1, "waking up the drives");
+	wait_for_drives();
+	start = GetTickCount();
 	library_begin(&drives_have);
 	for (i = 0; i < DRIVES && !stopped; i++)
 	{
 		drive[0] = drives[i].letter;
-		library_look(&drives_have, drive, look_progress, &stopped);
+		library_look(&drives_have, drive, 0, look_progress, &stopped);
 	}
 	library_finish(&drives_have);
 	library_load_marks(&drives_have, MARKS_FILE);
 	looked_all = !stopped;
 	look_time = GetTickCount() - start;
 	look_done = 1;
+	return 0;
+}
+
+/* only reads the list: nobody changes the folders in it while this runs */
+static int checker(void *unused)
+{
+	DWORD start = GetTickCount();
+	int i;
+
+	(void)unused;
+	/* (all it does is wait for the drive: behind the drawing it would take twice as long) */
+	SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL);
+	for (i = 0; i < drives_have.count && !stop_checking; i++)
+		gone[i] = !library_check(&drives_have, i);
+	check_time = GetTickCount() - start;
+	check_done = !stop_checking;
+	checking = 0;
 	return 0;
 }
 
@@ -416,6 +475,10 @@ static void refresh(void)
 
 static void look(void)
 {
+	stop_checking = 1;
+	while (checking)
+		Sleep(1);
+	check_done = 0;
 	stop_looking = look_done = 0;
 	look_where[0] = 0;
 	now.what = look_where;
@@ -431,14 +494,14 @@ static void after_look(void)
 
 	look_done = 0;
 	now.looking = now.can_stop = 0;
-	/* (one that was stopped is not the whole list: next time it looks again) */
-	if (looked_all && here->count)
-		library_save(here, LIST_FILE);
-	snprintf(words, sizeof(words), "%d found in %d.%d seconds%s", here->count, (int)(look_time / 1000), (int)(look_time / 100 % 10), here->full ? ", n there is no room for more" : "");
-	notice(words);
-	snprintf(words, sizeof(words), "%d programs, %d ms, full %d\n", here->count, (int)look_time, here->full);
+	snprintf(words, sizeof(words), "%d folders, %d ms, full %d\n", here->count, (int)look_time, here->full);
 	write_log(words);
 	refresh();
+	memset(gone, 0, sizeof(gone));
+	stop_checking = 0;
+	checking = 1;
+	if (!SDL_CreateThread(checker, "checker", NULL))
+		checker(0);
 }
 
 /* ---------- starting one */
@@ -549,6 +612,9 @@ static int opener(void *unused)
 	DWORD time = GetTickCount();
 
 	(void)unused;
+	if (!drives_ready)
+		look_progress(-1, "waking up the drives");
+	wait_for_drives();
 	open_good = emulator_open(&opening, &emulator_has, open_folder, look_progress);
 	look_time = GetTickCount() - time;
 	open_done = 1;
@@ -703,6 +769,43 @@ static void back_to_place(int sent)
 		open_emulator(one, game);
 }
 
+/* takes out what cannot be started, n stays on the one that was picked. That can be
+while an emulator is open: then it is about the shelf behind it */
+static void after_check(void)
+{
+	int in_front = here == &drives_have, shelf = in_front ? now.shelf : outside.shelf, i, dropped;
+	int *row = in_front ? &now.row : &outside.row;
+	const char *search = in_front ? now.search : outside.search, *stay = "";
+	char words[160];
+
+	check_done = 0;
+	if (*row < drives_have.shown_count)
+	{
+		stay = drives_have.list[drives_have.shown[*row]].folder;
+		/* (its pictures are on the screen, n it is not a program) */
+		if (in_front && gone[drives_have.shown[*row]])
+			now.gallery = 0;
+	}
+	dropped = library_drop(&drives_have, gone);
+	/* (one that was stopped is not the whole list: next time it looks again) */
+	if (looked_all && drives_have.count)
+		library_save(&drives_have, LIST_FILE);
+	library_show(&drives_have, shelf, search);
+	for (i = 0; i < drives_have.shown_count && strcmp(drives_have.list[drives_have.shown[i]].folder, stay); i++)
+		;
+	if (i < drives_have.shown_count)
+		*row = i;
+	else if (*row >= drives_have.shown_count)
+		*row = drives_have.shown_count ? drives_have.shown_count - 1 : 0;
+	if (in_front && !now.notice[0])
+	{
+		snprintf(words, sizeof(words), "%d found%s", drives_have.count, drives_have.full ? ", n there is no room for more" : "");
+		notice(words);
+	}
+	snprintf(words, sizeof(words), "%d programs, list %d ms, check %d ms, %d gone, full %d, pads %d ms, drives %d ms\n", drives_have.count, (int)look_time, (int)check_time, dropped, drives_have.full, pads_time, (int)drives_time);
+	write_log(words);
+}
+
 static void mark_picked(void)
 {
 	library_played(here, picked() - here->list);
@@ -802,6 +905,11 @@ static void press(int button)
 		}
 		return;
 	}
+	if (!drives_ready && (button == SDL_CONTROLLER_BUTTON_A || button == SDL_CONTROLLER_BUTTON_Y))
+	{
+		notice("one sec, the drives r still waking up");
+		return;
+	}
 	switch (button)
 	{
 	case SDL_CONTROLLER_BUTTON_DPAD_UP: move(-1); break;
@@ -865,7 +973,7 @@ static void take_buttons(void)
 
 	while ((button = remote_button()) >= 0)
 		press(button);
-	while (SDL_PollEvent(&event))
+	while (pads_ready() && SDL_PollEvent(&event))
 	{
 		if (event.type == SDL_CONTROLLERDEVICEADDED && !pad)
 			pad = SDL_GameControllerOpen(event.cdevice.which);
@@ -920,22 +1028,31 @@ static void scroll(void)
 	now.row = now.row < 0 ? 0 : now.row >= here->shown_count ? here->shown_count - 1 : now.row;
 }
 
+/* the kernel needs all the time it can get for the drives: the screen is only drawn
+again for a button, or 10 times a second */
+static void leave_time(void)
+{
+	int i;
+
+	for (i = 0; i < 6 && !drives_ready; i++)
+	{
+		if (pads_ready())
+			SDL_PumpEvents();
+		if (SDL_HasEvent(SDL_CONTROLLERBUTTONDOWN))
+			return;
+		Sleep(15);
+	}
+}
+
 int main(void)
 {
-	char device[40];
 	const unsigned char *sent_data;
 	unsigned long sent = LDT_FROM_DASHBOARD;
-	int i;
 
 	XGetLaunchInfo(&sent, &sent_data);
 	screen_start();
-	SDL_Init(SDL_INIT_GAMECONTROLLER);
-	for (i = 0; i < DRIVES; i++)
-	{
-		snprintf(device, sizeof(device), "\\Device\\Harddisk0\\Partition%d\\", drives[i].partition);
-		if (!nxIsDriveMounted(drives[i].letter))
-			nxMountDrive(drives[i].letter, device);
-	}
+	pads_start();
+	SDL_CreateThread(mounter, "mounter", NULL);
 	IMG_Init(IMG_INIT_JPG | IMG_INIT_PNG);
 	lock = SDL_CreateMutex();
 	wanted_now = SDL_CreateSemaphore(0);
@@ -966,6 +1083,8 @@ int main(void)
 			after_look();
 		if (open_done)
 			after_open();
+		if (check_done)
+			after_check();
 		if (now.notice[0] && GetTickCount() - notice_since > NOTICE_TIME)
 			now.notice[0] = 0;
 		details_now();
@@ -976,6 +1095,7 @@ int main(void)
 		show();
 		remote_painted();
 		XVideoWaitForVBlank();
+		leave_time();
 	}
 	XReboot();
 	return 0;

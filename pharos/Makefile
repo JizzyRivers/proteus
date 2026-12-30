@@ -2,7 +2,7 @@
 S = $(CURDIR)/../src
 XBE_TITLE = Pharos
 GEN_XISO = $(XBE_TITLE).iso
-SRCS = $(S)/dash.c $(S)/pharos.c $(S)/library.c $(S)/about.c $(S)/emulator.c $(S)/draw.c $(S)/proteus.c $(S)/files_xbox.c
+SRCS = $(S)/dash.c $(S)/pads.c $(S)/pharos.c $(S)/library.c $(S)/about.c $(S)/emulator.c $(S)/draw.c $(S)/proteus.c $(S)/files_xbox.c
 NXDK_SDL = y
 CFLAGS += -O2 -Wall
 NXDK_CFLAGS += -I$(S)

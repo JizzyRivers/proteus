@@ -100,6 +100,8 @@ int recomp_good(const char *folder);
 Beside a disc image there is a small default.xbe that starts it, and most have
 the game's title id: only thorough looks inside every image, which takes
 minutes on a drive with a thousand */
+/* how many games recomps_find went past, of any kind. Whoever starts looking sets it to 0 */
+extern int recomps_seen;
 int recomps_find(const recomp *list, int count, const char *root, int thorough,
 	recomp_install *installs, int found, int size, progress_call progress);
 

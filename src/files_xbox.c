@@ -147,3 +147,14 @@ uint64_t drive_room(const char *path)
 	root[0] = path[0];
 	return GetDiskFreeSpaceExA(root, &room, NULL, NULL) ? room.QuadPart : 0;
 }
+
+/* the kernel puts xbdm.dll here, n a normal Xbox has nothing in this place */
+int monitor_there(void)
+{
+	uint32_t page;
+
+	for (page = 0xB0000000; page < 0xB0100000; page += 0x1000)
+		if (MmIsAddressValid((void *)page) && !memcmp((void *)page, "MZ", 2))
+			return 1;
+	return 0;
+}

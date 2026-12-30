@@ -331,7 +331,7 @@ static void draw_looking(void)
 
 static void draw_none(void)
 {
-	static const button list[] = { { "X", "look in every image" }, { "BLACK", "patches" }, { "WHITE", "account" } };
+	static const button list[] = { { "A", "again" }, { "X", "images" }, { "BLACK", "patches" }, { "WHITE", "account" } };
 	const proteus *shape = him(TREE);
 	int i;
 
@@ -344,14 +344,25 @@ static void draw_none(void)
 	}
 	else
 	{
-		text(LEFT, 176, FACE_BIG, AMBER, "no games found");
-		text_fit(LEFT, 206, ROOM, FACE_TEXT, 3, FOAM, "you need your own copy on the drive:");
-		text_fit(LEFT, 228, ROOM, FACE_TEXT, 3, FOAM, "a folder like E:\\Games\\Your Game,");
-		text_fit(LEFT, 250, ROOM, FACE_TEXT, 3, FOAM, "or a .cci or .iso. it knows these:");
-		for (i = 0; i < v->recomps && i < 5; i++)
-			text_fit(LEFT, 278 + i * 21, ROOM, FACE_QUIET, 2, QUIET, v->list[i].name);
+		int most = v->recomps > 7 ? 6 : v->recomps;
+		char line[90];
+
+		text(LEFT, 176, FACE_BIG, AMBER, v->halfway ? "stopped halfway" : v->seen ? "none he knows" : "no games found");
+		if (v->seen)
+			snprintf(line, sizeof(line), "looked on %s. %d other thing%s there, but none of these:", v->looked, v->seen, v->seen == 1 ? "" : "s");
+		else
+			snprintf(line, sizeof(line), "looked on %s. put ur own copy of one of these in E:\\Games:", v->looked);
+		sentence(204, line);
+		for (i = 0; i < most; i++)
+			text_fit(LEFT, 256 + i * 19, ROOM, FACE_TEXT, 3, AMBER, v->list[i].name);
+		if (most < v->recomps)
+		{
+			snprintf(line, sizeof(line), "n %d more", v->recomps - most);
+			text(LEFT, 256 + i * 19, FACE_TEXT, QUIET, line);
+		}
+		text_fit(LEFT, 388, ROOM, FACE_QUIET, 2, QUIET, "a folder, a .cci or a .iso, all good");
 	}
-	finish(list, 3);
+	finish(list, 4);
 }
 
 static void bad_ones(int y)

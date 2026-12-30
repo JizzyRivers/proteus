@@ -12,12 +12,11 @@ proteus as a whole dash. the lighthouse, it shows u everything thats on the isla
 - starts the game straight in the emulator, for the ones that take that (it checks). quit n ur back in pharos on that game
 - favourites, recents, search
 
-on a real xbox (64 mb, cerbios): 1533 things found, the first look took 16 seconds. an emulator w 584 games opens in 0.15. startin a game n comin back only ran in xemu so far
+on a real xbox (64 mb, cerbios): 1532 things found, the list is there in 0.2 seconds n it checks em behind that (20 seconds, u can go on). 2 tb partitions take the xbox 5 to 10 seconds each to wake up, u can look thru the list while it does. an emulator w 584 games opens in 0.15. startin a game n comin back only ran in xemu so far
 
 ## wat it needs, grab one
 
 - **preview videos.** theyre xmv n nxdk has no player for that. this is the big one
-- a faster first look, 16 seconds is long
 - ftp, settings, skins
 - friends n whos playin wat, from [xboxhomebrew.store](https://xboxhomebrew.store)
 - emulators that want somethin else than a file name (mame n friends)
@@ -46,6 +45,8 @@ python tools/remote.py XBOX-IP press down*3,a wait 1 shot next.png
 python tools/remote.py XBOX-IP put bin/default.xbe "E:\Apps\Pharos\default.xbe" run "E:\Apps\Pharos\default.xbe"
 ```
 
+on a devkit or in cerbios debug mode the monitor has the network, so there its `tools/monitor.py`, same idea. buttons, pictures n files go thru the monitor
+
 ## the files
 
 | file | wat |
@@ -55,6 +56,7 @@ python tools/remote.py XBOX-IP put bin/default.xbe "E:\Apps\Pharos\default.xbe" 
 | `src/library.c` | the list n the lookin around (`test/library.c`) |
 | `src/emulator.c` | whats in an emulator n how to start a game in it |
 | `src/about.c` | the words about a game |
+| `src/pads.c` | the controllers come up on the side |
 | `src/remote.c` | the DEV thing |
 
 no game files, roms or art in here n dont send any

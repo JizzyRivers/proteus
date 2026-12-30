@@ -739,6 +739,8 @@ static int stub_fits(const recomp *list, int count, const char *folder)
 	return 0;
 }
 
+int recomps_seen;
+
 static int find(const recomp *list, int count, const char *folder, int depth, int thorough,
 	recomp_install *installs, int found, int size, progress_call progress)
 {
@@ -758,6 +760,7 @@ static int find(const recomp *list, int count, const char *folder, int depth, in
 		found = look_at(list, count, folder, name, installs, found, size, progress);
 	}
 	folder_stop(&state);
+	recomps_seen += images || file_exists(path);
 	if (!images)
 		recomp_mend(folder);
 	if (file_exists(path))		/* a game: no more games inside it */

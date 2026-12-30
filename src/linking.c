@@ -138,6 +138,7 @@ static int rest(int milliseconds)
 }
 
 static const char NO_CABLE[] = "no network: the cable is not in";
+static const char MONITOR[] = "no network: debug mode is using it";
 
 static void trouble(const char *why)
 {
@@ -148,7 +149,7 @@ static void trouble(const char *why)
 
 void linking_no_cable(void)
 {
-	trouble(NO_CABLE);
+	trouble(monitor_there() ? MONITOR : NO_CABLE);
 }
 
 /* why there is none, or 0. "" when it had to stop */
@@ -156,6 +157,11 @@ static const char *start_net(void)
 {
 	int error, i;
 
+	if (monitor_there())
+	{
+		trouble(MONITOR);
+		return MONITOR;
+	}
 	if (!(PhyGetLinkState(TRUE) & CABLE))
 	{
 		trouble(NO_CABLE);
