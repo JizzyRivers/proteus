@@ -252,6 +252,7 @@ static void leave(void)
 	quit = 1;
 	SDL_WaitThread(painter, NULL);
 	sound_stop();
+	pads_stop();
 	memset(canvas, 0, sizeof(canvas));
 	show();
 	show();

@@ -13,4 +13,6 @@ int pads_ready(void);
 /* how long that took, in milliseconds */
 extern volatile int pads_time;
 
+/* before another xbe is started: the USB chip lets go of the controllers. Nothing may ask for buttons after it */
+void pads_stop(void);
 #endif
