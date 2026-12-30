@@ -32,6 +32,8 @@ typedef struct
 int ftp_start(const ftp_settings *settings);
 /* open 0: everybody goes out n nobody comes in till its 1 again. Its open after the start */
 void ftp_open(int open);
+/* how many threads of it are there still, also after it was closed */
+int ftp_still_in(void);
 /* other drives that nothing can be changed on */
 void ftp_lock(const char *locked);
 void ftp_password(const char *password);

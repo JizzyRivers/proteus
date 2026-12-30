@@ -15,12 +15,15 @@ void remote_painted(void);
 int remote_button(void);
 /* 1 while the drives wake up: the pc does not restart the console then */
 void remote_busy(int busy);
+/* to be called before it starts something else */
+void remote_quiet(void (*before)(void));
 /* what "state" answers */
 extern char remote_state[256];
 #else
 #define remote_start(own_net)
 #define remote_painted()
 #define remote_busy(busy)
+#define remote_quiet(before)
 #define remote_button() -1
 #endif
 

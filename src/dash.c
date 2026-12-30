@@ -135,7 +135,8 @@ static void wait_for_drives(void)
 extern struct netif *g_pnetif;
 enum { CABLE = 1, TOO_HOT = 75 };
 static char ftp_drives[DRIVES + 2];
-static volatile int net_there;
+static volatile int net_there, net_started;
+static volatile int going, watcher_out, card_busy;	/* quiet() */
 static int files_came;
 static volatile int skin_changed, got_hot;
 static uint32_t skin_stamp;
@@ -176,6 +177,11 @@ static int watcher(void *unused)
 		now.trouble = "debug mode has it";
 	for (;; Sleep(500), turn++)
 	{
+		while (going)
+		{
+			watcher_out = 1;
+			Sleep(100);
+		}
 		if (!monitor_there())
 		{
 			if (!(PhyGetLinkState(TRUE) & CABLE))
@@ -187,7 +193,7 @@ static int watcher(void *unused)
 			{
 				now.trouble = "asking the router";
 				/* (when that does not answer it goes on asking by itself) */
-				nxNetInit(NULL);
+				net_started = nxNetInit(NULL) != -1;
 				asked = 1;
 			}
 			else if (!(net_there = g_pnetif && !ip4_addr_isany_val(*netif_ip4_addr(g_pnetif))))
@@ -488,15 +494,21 @@ static int librarian(void *unused)
 	{
 		details *card;
 
+		card_busy = 0;
 		SDL_SemWait(wanted_now);
+		card_busy = 1;
+		if (going)
+			continue;
 		if (big_done != big_wanted)
 		{
 			load_big();
 			continue;
 		}
 		/* (the main thread does not turn them round while card_ready is 0) */
-		while (card_ready)
+		while (card_ready && !going)
 			Sleep(5);
+		if (going)
+			continue;
 		SDL_LockMutex(lock);
 		card = &shelf_card[!shown_card];
 		snprintf(card->folder, sizeof(card->folder), "%s", wanted);
@@ -557,7 +569,7 @@ static void details_now(void)
 
 /* ---------- going over the drives */
 
-static volatile int stop_looking, look_done;
+static volatile int stop_looking, look_done, open_done;
 static int looked_all;
 static DWORD look_time;
 /* the names of the folders are there in a moment, but to see what is in each of them
@@ -668,11 +680,34 @@ static void after_look(void)
 
 /* ---------- starting one */
 
+/* Before anything else starts: nobody uses the drives any more, n the network card is off. A restart
+while a drive is still reading leaves it hanging for whoever comes next (error 21 on a real one), n the
+card would go on writing in memory that is somebody else's by then */
+static void quiet(void)
+{
+	int i;
+
+	going = 1;
+	stop_checking = stop_looking = 1;
+	working.stop = 1;
+	mods.stop = 1;
+	ftp_open(0);
+	for (i = 0; i < 800 && (checking || card_busy || working.running || mods.busy || ftp_still_in() || !drives_ready
+		|| (now.looking && !look_done && !open_done) || (!watcher_out && i < 300)); i++)
+		Sleep(10);
+	if (net_started)
+		nvnetdrv_stop();
+	net_started = net_there = 0;
+	/* (what a drive still has to write) */
+	Sleep(200);
+}
+
 static void black(void)
 {
 	memset(canvas, 0, sizeof(canvas));
 	show();
 	show();
+	quiet();
 }
 
 static int device_path(const char *path, char *device, int size)
@@ -766,7 +801,6 @@ static void start_folder(const char *folder, void (*before)(void))
 /* ---------- into an emulator and out again */
 
 static emulator opening;
-static volatile int open_done;
 static int open_good;
 static char open_folder[PATH_SIZE], back_to[PATH_SIZE];
 static struct { int shelf, row; char search[SEARCH_SIZE]; } outside;
@@ -2155,6 +2189,7 @@ int main(void)
 	load_settings();
 	screen_start();
 	pads_start();
+	remote_quiet(quiet);
 	remote_busy(1);
 	SDL_CreateThread(mounter, "mounter", NULL);
 	IMG_Init(IMG_INIT_JPG | IMG_INIT_PNG);
@@ -2207,6 +2242,7 @@ int main(void)
 		XVideoWaitForVBlank();
 		leave_time();
 	}
+	quiet();
 	XReboot();
 	return 0;
 }

@@ -48,6 +48,9 @@ void remote_painted(void)
 	SDL_SemPost(painted);
 }
 
+static void (*before_leaving)(void);
+void remote_quiet(void (*before)(void)) { before_leaving = before; }
+
 void remote_busy(int busy) { box.busy = busy; }
 
 int remote_button(void)
@@ -152,6 +155,8 @@ static void serve(int line)
 		shutdown(line, SHUT_RDWR);
 		closesocket(line);
 		Sleep(300);
+		if (before_leaving)
+			before_leaving();
 		XLaunchXBE(words + 4);
 	}
 }

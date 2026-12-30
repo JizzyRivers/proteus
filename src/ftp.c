@@ -1126,6 +1126,15 @@ int ftp_start(const ftp_settings *settings)
 	return 1;
 }
 
+int ftp_still_in(void)
+{
+	int i, count = 0;
+
+	for (i = 0; i < FTP_PEOPLE; i++)
+		count += people[i].used != 0;
+	return count;
+}
+
 void ftp_open(int open)
 {
 	int i;
