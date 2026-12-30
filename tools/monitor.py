@@ -5,7 +5,7 @@ network there, so a dev build cannot use tools/remote.py, n this goes through th
 MAIN.EXE is the one make left next to the xbe: it has to be of the same build.
 
   put FILE PATH    copies a file, like E:\\PharosDev\\default.xbe (the monitors own drive letters)
-  run PATH         starts it
+  run PATH         starts it, when the build that runs there is done waking up the drives
   press KEYS       a,b,x,y,up,down,left,right,start,back,white,black  down*3 is three times
   shot FILE.png    the picture (needs pillow)
   wait SECONDS"""
@@ -17,7 +17,7 @@ import time
 
 KEYS = dict(a=0, b=1, x=2, y=3, back=4, start=6, white=9, black=10, up=11, down=12, left=13, right=14)
 # where things are in the box of src/remote.c
-QUEUE, PUT_IN, PICTURE, WANTED = 8, 72, 80, 84
+QUEUE, PUT_IN, PICTURE, WANTED, BUSY = 8, 72, 80, 84, 88
 
 
 def find_box(exe):
@@ -104,6 +104,11 @@ def main():
             name = words.pop(0)
             monitor.put(name, words.pop(0))
         elif what == 'run':
+            begin = time.time()
+            while monitor.read(box, 8) == b'PRREMOTE' and monitor.number(box + BUSY):
+                if time.time() - begin > 60:
+                    sys.exit('its drives r still not awake. is MAIN.EXE of the build that runs there?')
+                time.sleep(.5)
             try:
                 print(monitor.ask('magicboot title="%s" debug' % words.pop(0))[0])
             except ConnectionError:

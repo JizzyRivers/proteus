@@ -101,6 +101,7 @@ static int mounter(void *unused)
 	}
 	drives_time = GetTickCount() - start;
 	drives_ready = 1;
+	remote_busy(0);
 	return 0;
 }
 
@@ -1052,6 +1053,7 @@ int main(void)
 	XGetLaunchInfo(&sent, &sent_data);
 	screen_start();
 	pads_start();
+	remote_busy(1);
 	SDL_CreateThread(mounter, "mounter", NULL);
 	IMG_Init(IMG_INIT_JPG | IMG_INIT_PNG);
 	lock = SDL_CreateMutex();

@@ -33,7 +33,7 @@ enum { PORT = 7310, QUEUE = 16, CHUNK = 16384 };
 extern struct netif *g_pnetif;
 /* the buttons on their way. In debug mode there is no network for us, but the monitor
 can write in here, n read the picture: tools/monitor.py finds it by its first 8 letters */
-static struct { char magic[8]; volatile int queue[QUEUE], put_in, taken_out; uint8_t *volatile picture; volatile int wanted; } box = { .magic = "PRREMOTE" };
+static struct { char magic[8]; volatile int queue[QUEUE], put_in, taken_out; uint8_t *volatile picture; volatile int wanted, busy; } box = { .magic = "PRREMOTE" };
 
 static SDL_sem *painted;
 static char chunk[CHUNK];
@@ -47,6 +47,8 @@ void remote_painted(void)
 	box.wanted = 0;
 	SDL_SemPost(painted);
 }
+
+void remote_busy(int busy) { box.busy = busy; }
 
 int remote_button(void)
 {
