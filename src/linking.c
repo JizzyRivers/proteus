@@ -5,6 +5,7 @@ LINKING.md. The same thread asks the store for newer versions, once when the
 launcher starts: without a cable or an answer nobody hears about that. */
 
 #include "linking.h"
+#include "card.h"
 #include "fetch.h"
 #include "files.h"
 #include "newest.h"
@@ -183,7 +184,9 @@ static const char *start_net(void)
 	{
 		if (rest(100))
 			return "";
-		if (i == 50)
+		if (i == 30 || i == 60)
+			card_again(i == 60);
+		if (i == 120)
 		{
 			trouble("no network: the router gave no address");
 			return "no network: the router gave no address";

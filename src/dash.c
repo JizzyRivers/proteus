@@ -10,6 +10,7 @@ and one gets the picture of the picked game, so neither ever holds up the list. 
 #include "emulator.h"
 #include "pharos.h"
 #include "proteus.h"
+#include "card.h"
 #include "console.h"
 #include "ftp.h"
 #include "manager.h"
@@ -191,7 +192,7 @@ static int watcher(void *unused)
 	uint64_t all, left;
 	MM_STATISTICS memory;
 	ftp_state people;
-	int i, count, cpu, board, turn = 0, asked = 0, serving = 0, timed = 0;
+	int i, count, cpu, board, turn = 0, asked = 0, serving = 0, timed = 0, lost = 0;
 
 	(void)unused;
 	wait_for_drives();
@@ -222,7 +223,20 @@ static int watcher(void *unused)
 				asked = 1;
 			}
 			else if (!(net_there = g_pnetif && !ip4_addr_isany_val(*netif_ip4_addr(g_pnetif))))
+			{
+				/* (every 6 seconds, n every third time the cable gets a new start) */
 				now.trouble = "the router does not answer";
+				if (net_started && ++lost % 12 == 0)
+				{
+					char words[240];
+
+					card_words(words, sizeof(words));
+					trail(START_FILE, words);
+					card_again(lost % 36 == 0);
+				}
+			}
+			else
+				lost = 0;
 			if (net_there && !serving)
 			{
 				serve.locked = set.open_c ? "" : "C";
