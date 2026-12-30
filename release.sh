@@ -22,9 +22,9 @@ get tsfp/NOTICE.md 77e017935f164a6a784823e60647b3eebfc427d20a7fd672217ff9a96f7d8
 get bfdx/us.rcp b83c4840ec2a15d52a010930e8872871b5866f35f5bf8c8413a6163945e5d8d0 "$bfdx/releases/download/build-4/us.rcp"
 get bfdx/recomp.ini ecb3e457a57dd203219b3fb080ae4f86389423c5e2883dafb6ef2db5ac210cbc "$bfdx/releases/download/build-4/recomp.ini"
 get bfdx/NOTICE.md 2a111389264008f4bce10df50e6d3799367d9c51ea5939b310e23a6d383c85cc "$bfdx/raw/build-4/NOTICE.md"
-get gddx/us.rcp 512d9cf9ab030d461bed43456cc13c8a31ea670ed312f9ba425263125b27c681 "$gddx/releases/download/build-4/us.rcp"
-get gddx/recomp.ini 5d1ef62fd7f9902c6e856952e474e7ab31a131ab4899987917a56bc2070033fc "$gddx/releases/download/build-4/recomp.ini"
-get gddx/NOTICE.md 70d4d7fe81566f53988c20d99f6b939387ddcc656c5344b796d649f73f390a54 "$gddx/raw/build-4/NOTICE.md"
+get gddx/us.rcp 796994840030c48786bf02763f21bd31902a379be2f9b1108384aec73130f2f7 "$gddx/releases/download/build-5/us.rcp"
+get gddx/recomp.ini e39fddef6dea0a86f8f2f1a2633bfc9223e17b32511618750be0b3b20d9b35a5 "$gddx/releases/download/build-5/recomp.ini"
+get gddx/NOTICE.md 70d4d7fe81566f53988c20d99f6b939387ddcc656c5344b796d649f73f390a54 "$gddx/raw/build-5/NOTICE.md"
 python3 - "$version" "$@" <<'PY'
 import hashlib
 import sys
