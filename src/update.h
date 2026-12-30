@@ -4,6 +4,8 @@ UPDATE.H: new versions of the games in the recomps folder, from their own repos.
 A recomp.ini with   repo = who/what   is checked against the newest release there:
 its tag has the version in it (build-12, 1.10). The files are the ones in the release,
 or with   from = name.jmp folder/the one.jmp   one out of the repo as it was then.
+   from = name.xdelta release:their-mod_v*.xdelta   is one in the release that is called something else there, and
+   from = name.xdelta release:their-mod-*.zip|*usa/default.xdelta   one inside a .zip of the release. A * is anything.
 
 update_fetch only puts things in <folder>/<game>/new, it can run beside everything else.
 update_take looks at what came and puts it in use, when nobody is using the old ones. */

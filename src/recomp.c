@@ -3,6 +3,7 @@
 #include "recomp.h"
 #include "patches.h"
 #include "sha256.h"
+#include "vcdiff.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -234,6 +235,30 @@ static int load_jmp(recomp_patch *patch, const char *path)
 	return patch->jmp = 1;
 }
 
+/* somebody's .xdelta: does not say itself what it is for. title is the game's; original, if it is there, the
+sha-256 of the xbe it is made for. Without that its own checksums say if it was the right one */
+static int load_delta(recomp_patch *patch, const char *path, const char *title, const char *original)
+{
+	uint8_t number_of[4], *delta = 0;
+	uint32_t size = 0;
+	file from;
+	int good;
+
+	memset(patch, 0, sizeof(*patch));
+	if (strlen(path) >= PATH_SIZE || !read_hex(title, number_of, 4) || (original[0] && !read_hex(original, patch->game_hash, 32))
+		|| !(from = file_open(path)))
+		return 0;
+	size = file_size(from);
+	good = size && size <= LONGEST && (delta = malloc(size)) != 0 && file_read(from, delta, size)
+		&& (good = vcdiff_good(delta, size, LONGEST)) != 0 && (good == 1 || original[0]);
+	file_close(from);
+	free(delta);
+	patch->title = (uint32_t)number_of[0] << 24 | number_of[1] << 16 | number_of[2] << 8 | number_of[3];
+	patch->sure = original[0] != 0;
+	strcpy(patch->path, path);
+	return good && patch->title && (patch->jmp = patch->delta = 1);
+}
+
 /* a plain name for a file next to the game's own, that is not the game's own */
 static int good_name(const char *name)
 {
@@ -264,10 +289,11 @@ static void add_line(char (*lines)[RECOMP_LINE], int *count, int most, const cha
 static int load_recomp(recomp *into, const char *folder)
 {
 	static char ini[INI_SIZE];
-	char path[PATH_SIZE], xbe[PATH_SIZE] = "", title[12] = "", hash[68] = "", *line, *next, *value, *end;
+	char path[PATH_SIZE], xbe[PATH_SIZE] = "", title[12] = "", hash[68] = "", original[68] = "", *line, *next, *value, *end;
 	uint32_t size;
 	file from;
-	int good, repo = 0;
+	int good, repo = 0, length;
+	recomp_patch *patch;
 
 	memset(into, 0, sizeof(*into));
 	if (!join(path, folder, "recomp.ini") || !(from = file_open(path)))
@@ -316,6 +342,8 @@ static int load_recomp(recomp *into, const char *folder)
 			copy_value(title, sizeof(title), value);
 		else if (same_word(line, "sha256"))
 			copy_value(hash, sizeof(hash), value);
+		else if (same_word(line, "original"))
+			copy_value(original, sizeof(original), value);
 		else if (same_word(line, "instead"))
 			copy_value(into->instead, sizeof(into->instead), value);
 		else if (same_word(line, "xbe"))
@@ -325,11 +353,17 @@ static int load_recomp(recomp *into, const char *folder)
 		}
 		else if (same_word(line, "patch"))
 		{
-			if (into->patches == RECOMP_PATCHES || strpbrk(value, "/\\:")
-				|| !join(path, folder, value) || !(strlen(value) > 4 && same_word(value + strlen(value) - 4, ".jmp")
-					? load_jmp : load_patch)(&into->patch[into->patches], path))
+			if (into->patches == RECOMP_PATCHES || strpbrk(value, "/\\:") || !join(path, folder, value))
+				return 0;
+			length = (int)strlen(value);
+			patch = &into->patch[into->patches];
+			good = length > 7 && same_word(value + length - 7, ".xdelta") ? load_delta(patch, path, title, original)
+				: length > 4 && same_word(value + length - 4, ".jmp") ? load_jmp(patch, path) : load_patch(patch, path);
+			if (!good)
 				return repo && !file_exists(path) ? -1 : 0;
 			into->patches++;
+			/* (that was the one of this patch) */
+			original[0] = 0;
 		}
 	}
 	if (xbe[0])
@@ -394,14 +428,21 @@ int recomp_good(const char *folder)
 /* ---------- finding the games */
 
 /* an xbe's title id, 0 if it is not one */
+static uint32_t title_in(const uint8_t *xbe, uint32_t size)
+{
+	uint32_t certificate;
+
+	if (size < 0x178 || memcmp(xbe, "XBEH", 4))
+		return 0;
+	certificate = number(xbe + 0x118) - number(xbe + 0x104);
+	return certificate <= size - 12 ? number(xbe + certificate + 8) : 0;
+}
+
 static uint32_t xbe_title(source *game)
 {
-	uint32_t size = game->size < 0x1000 ? game->size : 0x1000, certificate;
+	uint32_t size = game->size < 0x1000 ? game->size : 0x1000;
 
-	if (size < 0x178 || !read_source(game, 0, size) || memcmp(chunk, "XBEH", 4))
-		return 0;
-	certificate = number(chunk + 0x118) - number(chunk + 0x104);
-	return certificate <= size - 12 ? number(chunk + certificate + 8) : 0;
+	return size >= 0x178 && read_source(game, 0, size) ? title_in(chunk, size) : 0;
 }
 
 uint32_t recomp_title(const char *folder, const char *image_file)
@@ -552,7 +593,44 @@ static int check_inside(const recomp *mine, recomp_install *install, source *gam
 		&& !memcmp(digest, made, 32) ? INSTALL_READY : INSTALL_OLD;
 }
 
-/* a .jmp: is this the xbe it is for? Then what it makes of it is put in memory once, to know
+int recomp_put(const recomp_patch *patch, uint8_t **data, uint32_t *size)
+{
+	uint8_t *delta = 0, *made = 0, digest[32];
+	uint32_t length = 0, made_size;
+	sha256 hash;
+	file from;
+
+	if (!patch->delta)
+		return patches_jmp_put(patch->path, data, size);
+	if (patch->sure)
+	{
+		sha256_begin(&hash);
+		sha256_add(&hash, *data, *size);
+		sha256_end(&hash, digest);
+		if (memcmp(digest, patch->game_hash, 32))
+			return 0;
+	}
+	if (!(from = file_open(patch->path)))
+		return 0;
+	length = file_size(from);
+	if (length && length <= LONGEST && (delta = malloc(length)) && file_read(from, delta, length))
+		made = vcdiff_make(delta, length, *data, *size, LONGEST, patch->sure, &made_size);
+	file_close(from);
+	free(delta);
+	if (made && (made_size < 0x178 || memcmp(made, "XBEH", 4)))
+	{
+		free(made);
+		made = 0;
+	}
+	if (!made)
+		return 0;
+	free(*data);
+	*data = made;
+	*size = made_size;
+	return 1;
+}
+
+/* a .jmp or .xdelta: is this the xbe it is for? Then what it makes of it is put in memory once, to know
 that when it is seen again */
 static int fits_jmp(const recomp_patch *patch, source *game, progress_call progress)
 {
@@ -576,10 +654,10 @@ static int fits_jmp(const recomp_patch *patch, source *game, progress_call progr
 		crc = patches_crc(data, size);
 	for (i = 0; i < patch->crcs && patch->crc[i] != crc; i++)
 		;
-	good = good && i < patch->crcs;
+	good = good && (i < patch->crcs || (patch->delta && title_in(data, size) == patch->title));
 	if (good && (!patch->result_size || patch->made_of != crc))
 	{
-		good = patches_jmp_put(patch->path, &data, &size) && size <= LONGEST;
+		good = recomp_put(patch, &data, &size) && size <= LONGEST;
 		if (good)
 		{
 			sha256_begin(&hash);
@@ -1351,7 +1429,7 @@ static int build_jmp(const recomp *list, const recomp_install *install, progress
 	same.recomp = 0;
 	if (patches_crc(data, size) != made->made_of)
 		error = RECOMP_WRONG_GAME;
-	else if (!patches_jmp_put(made->path, &data, &size) || size > LONGEST)
+	else if (!recomp_put(made, &data, &size) || size > LONGEST)
 		error = RECOMP_BAD_PATCH;
 	else
 	{

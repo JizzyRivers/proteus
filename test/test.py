@@ -5,10 +5,10 @@
 import hashlib
 import io
 import itertools
-import re
 import json
 import os
 import random
+import re
 import shutil
 import ssl
 import struct
@@ -52,6 +52,34 @@ def custom_of(game, extra=70000):
     return out + rng.randbytes(extra)
 
 
+def xdelta(old, new, sums=True, window=100_000):
+    """like xdelta3 -S none: what is the same in the same place is copied, the rest is in it"""
+    def number(value):
+        out = [value & 127]
+        while value := value >> 7:
+            out.insert(0, value & 127 | 128)
+        return bytes(out)
+    out = b'\xd6\xc3\xc4\0\0'
+    for start in range(0, len(new), window):
+        piece = new[start:start + window]
+        data, code, places, at = b'', b'', b'', 0
+        while at < len(piece):
+            end = at
+            alike = start + at < len(old) and old[start + at] == piece[at]
+            while end < len(piece) and (start + end < len(old) and old[start + end] == piece[end]) == alike:
+                end += 1
+            code += (b'\x13' if alike else b'\1') + number(end - at)
+            if alike:
+                places += number(start + at)
+            else:
+                data += piece[at:end]
+            at = end
+        rest = (number(len(piece)) + b'\0' + number(len(data)) + number(len(code)) + number(len(places))
+                + (struct.pack('>I', zlib.adler32(piece)) if sums else b'') + data + code + places)
+        out += (b'\5' if sums else b'\1') + number(len(old)) + b'\0' + number(len(rest)) + rest
+    return out
+
+
 class Launcher(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -60,7 +88,7 @@ class Launcher(unittest.TestCase):
         subprocess.run(['gcc', '-std=c99', '-D_DEFAULT_SOURCE', '-g', '-O1', '-Wall', '-Wextra', '-Werror',
                         '-Wno-format-truncation', '-fsanitize=address,undefined',
                         '-fno-sanitize-recover=all', '-o', cls.cli, HERE / 'cli.c', HERE / 'files_posix.c',
-                        HERE / '../src/recomp.c', HERE / '../src/image.c', HERE / '../src/patches.c', HERE / '../src/unzip.c', HERE / '../src/extras.c', HERE / '../src/newest.c', HERE / '../src/update.c',
+                        HERE / '../src/recomp.c', HERE / '../src/image.c', HERE / '../src/patches.c', HERE / '../src/unzip.c', HERE / '../src/vcdiff.c', HERE / '../src/extras.c', HERE / '../src/newest.c', HERE / '../src/update.c',
                         HERE / '../src/trainer.c', HERE / '../src/sha256.c'], check=True)
 
     @classmethod
@@ -648,12 +676,15 @@ class Launcher(unittest.TestCase):
         (self.root / 'web').mkdir()
         return self.root / 'web'
 
-    def release(self, repo, tag, files, there=()):
+    def release(self, repo, tag, files, there=(), early=False):
         """the newest one on a made-up github, there: files in the repo itself"""
         web = self.web()
-        name = lambda link: ''.join('_' if one in '/:%' else one for one in link)
-        answer = {'url': 'x', 'tag_name': tag, 'name': 'a name', 'assets': [{'name': one, 'size': len(data)} for one, data in files.items()]}
-        (web / name(f'api.github.com/repos/{repo}/releases/latest')).write_text(json.dumps(answer))
+        name = lambda link: ''.join('_' if one in '/:%?' else one for one in link)
+        answer = {'url': 'x', 'tag_name': tag, 'name': 'a name', 'assets': [{'name': one, 'size': len(data), 'browser_download_url': f'https://github.com/{repo}/releases/download/{tag}/{one}'} for one, data in files.items()]}
+        if early:
+            (web / name(f'api.github.com/repos/{repo}/releases?per_page=1')).write_text(json.dumps([answer]))
+        else:
+            (web / name(f'api.github.com/repos/{repo}/releases/latest')).write_text(json.dumps(answer))
         for one, data in files.items():
             (web / name(f'github.com/{repo}/releases/download/{tag}/{one}')).write_bytes(data)
         for one, data in dict(there).items():
@@ -787,6 +818,121 @@ class Launcher(unittest.TestCase):
             self.assertEqual(self.run_cli('build', **env)[2], 'build 0 ready')
             self.assertEqual(self.run_cli('on', **env)[2], 'on 0 ready on')
             self.assertUsed(made[tag], False)
+
+    def delta(self, data, version='1', **more):
+        shutil.rmtree(self.recomps, ignore_errors=True)
+        self.put_recomp([], play='Couch co-op', version=version, file='coop.xbe', title=f'{TITLE:08X}', **more, patch='a.xdelta')
+        if data is not None:
+            (self.recomps / 'test' / 'a.xdelta').write_bytes(data)
+        return {'PATCHES_RECOMPS': str(self.recomps), 'PATCHES_FOLDER': str(self.root / 'patches')}
+
+    def test_an_xdelta_as_a_version(self):
+        for packed in (False, True):
+            with self.subTest(packed=packed):
+                if packed:
+                    self.pack()
+                self.patched = bytearray(self.custom)
+                self.patched[5000:5012] = self.game[5000:5012]
+                wide = self.jmp([('one', *self.swap(5000, 12))], kind='Widescreen')
+                top = bytearray(self.patched)
+                self.patched[5000:5012] = self.game[5000:5012]
+                self.put_patches(wide)
+                env = self.delta(xdelta(self.game, self.patched))
+                before = self.tree(self.folder)
+                self.assertRegex(self.run_cli(**env)[1], '^retail')
+                self.assertEqual(self.run_cli('build', **env)[2], 'build 0 ready')
+                self.assertEqual(self.run_cli('on', **env)[2], 'on 0 ready on')
+                self.assertUsed(self.patched, packed)
+                self.patches('0', '-1', **env)
+                self.assertUsed(top, packed)
+                self.patches('0', '-0', **env)
+                self.assertUsed(self.patched, packed)
+                self.assertEqual(self.run_cli('remove', **env)[2], 'remove 1 retail')
+                self.patches('0', '00', **env)
+                after = self.tree(self.folder)
+                self.assertEqual({name: data[:len(before[name])] for name, data in after.items()}, before)
+
+    def test_an_xdelta_that_wants_the_same_bytes(self):
+        self.patched = bytearray(self.game)
+        self.put_patches(self.jmp([('one', *self.swap(5000, 12))], kind='Widescreen'))
+        other = bytearray(self.game)
+        other[5004:5008] = b'\1\2\3\4'
+        env = self.delta(xdelta(self.game, other))
+        self.run_cli('build', **env)
+        self.run_cli('on', **env)
+        self.assertIn('Couch co-op and Widescreen do not go together', self.patches('0', '-1', **env))
+        self.assertUsed(other, False)
+
+    def test_an_xdelta_for_another_version_of_the_game(self):
+        """nothing in it says what it is for, only its checksums"""
+        env = self.delta(xdelta(xbe(300_000, 5), self.custom))
+        before = self.tree(self.folder)
+        self.assertRegex(self.run_cli(**env)[1], '^unknown')
+        self.assertNotIn(' 0 ready', self.run_cli('build', **env)[-1])
+        self.assertEqual(self.tree(self.folder), before)
+
+    def test_an_xdelta_without_checksums(self):
+        plain = xdelta(self.game, self.custom, sums=False)
+        self.assertEqual(self.run_cli(**self.delta(plain))[0], 'recomps 0 bad 1')
+        for one, state in ((hashlib.sha256(xbe(300_000, 5)).hexdigest(), '^unknown'), (hashlib.sha256(self.game).hexdigest(), '^retail')):
+            env = self.delta(plain, original=one)
+            self.assertRegex(self.run_cli(**env)[1], state)
+        self.assertEqual(self.run_cli('build', **env)[2], 'build 0 ready')
+        self.run_cli('on', **env)
+        self.assertUsed(self.custom, False)
+
+    def test_a_broken_xdelta(self):
+        good = xdelta(self.game, self.custom)
+        for data in (b'', good[:4], good[:-7], good[:3] + b'\1' + good[4:], b'PK' + good):
+            self.assertEqual(self.run_cli(**self.delta(data))[0], 'recomps 0 bad 1')
+
+    def test_update_out_of_somebodys_release(self):
+        """their file has its version in its name, or it is in a .zip"""
+        packed = io.BytesIO()
+        with zipfile.ZipFile(packed, 'w', zipfile.ZIP_DEFLATED) as out:
+            out.writestr('mod-v2.0/readme.txt', b'hello')
+            out.writestr('mod-v2.0/Game (EU) Rev 0/default.xbe.xdelta', b'not this')
+            out.writestr('mod-v2.0/Game (US) Rev 0/default.xbe.xdelta', xdelta(self.game, self.custom))
+        packed = packed.getvalue()
+        plain = xdelta(self.game, self.custom)
+        inside = 'release:mod-v*.zip|*/Game (US) Rev 0/default.xbe.xdelta'
+        for where, files, good in (
+                ('release:mod_v*.xdelta', {'mod_v2.0.xdelta': plain, 'notes.txt': b''}, True),
+                ('release:mod_v*.xdelta', {'mod_v2.0.txt': plain}, False),
+                ('release:mod_v*.xdelta', {'mod_v2.0.xdelta': plain, 'mod_v2.1.xdelta': plain}, False),
+                ('release:mod_v*.xdelta', {'mod_v2.0.xdelta': plain[:-3]}, False),
+                (inside, {'mod-v2.0.zip': packed}, True),
+                (inside, {'mod-v2.0.zip': packed[:-30]}, False),
+                (inside.replace('US', 'JP'), {'mod-v2.0.zip': packed}, False),
+                (inside.replace('US', '*'), {'mod-v2.0.zip': packed}, False)):
+            with self.subTest(where=where, files=list(files)):
+                env = self.delta(None, version='0', repo='some/one', **{'from': 'a.xdelta ' + where})
+                self.assertEqual(self.run_cli(**env)[0], 'recomps 0 bad 0')
+                self.release('some/one', 'v2.0', files)
+                self.assertEqual(self.update()[1], f'taken {int(good)}')
+                self.assertEqual(sorted(self.tree(self.recomps)['test']), ['a.xdelta', 'recomp.ini'] if good else ['recomp.ini'])
+                if good:
+                    self.assertEqual(self.update(), ['new 0', 'taken 0'])
+                    self.assertRegex(self.run_cli(**env)[1], '^retail')
+                    self.assertEqual(self.run_cli('build', **env)[2], 'build 0 ready')
+                    self.run_cli('remove', **env)
+
+    def test_update_from_a_pre_release(self):
+        """only for one that says so"""
+        where = {'from': 'a.xdelta release:mod_v*.xdelta'}
+        for more, taken in (({}, 0), ({'early': 'no'}, 0), ({'early': 'yes'}, 1)):
+            env = self.delta(None, version='0', repo='some/one', **more, **where)
+            self.release('some/one', 'v0.38', {'mod_v0.38.xdelta': xdelta(self.game, self.custom)}, early=True)
+            self.assertEqual(self.update()[1], f'taken {taken}')
+        self.assertRegex(self.run_cli(**env)[1], '^retail')
+        # the next one: it still knows that they count
+        self.custom[-20:] = bytes(20)
+        self.release('some/one', 'v0.39', {'mod_v0.39.xdelta': xdelta(self.game, self.custom)}, early=True)
+        self.assertEqual(self.update(), ['new 1', 'taken 1'])
+        self.assertEqual(self.update(), ['new 0', 'taken 0'])
+        self.run_cli('build', **env)
+        self.run_cli('on', **env)
+        self.assertUsed(self.custom, False)
 
     def test_together_and_a_new_version_of_the_recomp(self):
         self.both()
