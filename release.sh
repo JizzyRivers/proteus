@@ -8,10 +8,11 @@ cd "$(dirname "$0")"
 tsfp=https://github.com/JizzyRivers/timesplitters-dx
 bfdx=https://github.com/JizzyRivers/brute-force-dx
 gddx=https://github.com/JizzyRivers/gauntlet-dx
+hldx=https://github.com/JizzyRivers/halo-dx
 version=$(sed -n 's/^#define VERSION "\(.*\)"/\1/p' src/main.c)
 
 ./build.sh >/dev/null
-mkdir -p out/downloads/tsfp out/downloads/bfdx out/downloads/gddx
+mkdir -p out/downloads/tsfp out/downloads/bfdx out/downloads/gddx out/downloads/hldx
 get() {
   [ -f "out/downloads/$1" ] || curl -fsSL -o "out/downloads/$1" "$3"
   echo "$2  out/downloads/$1" | sha256sum -c --quiet
@@ -25,6 +26,9 @@ get bfdx/NOTICE.md 2a111389264008f4bce10df50e6d3799367d9c51ea5939b310e23a6d383c8
 get gddx/us.rcp 796994840030c48786bf02763f21bd31902a379be2f9b1108384aec73130f2f7 "$gddx/releases/download/build-5/us.rcp"
 get gddx/recomp.ini e39fddef6dea0a86f8f2f1a2633bfc9223e17b32511618750be0b3b20d9b35a5 "$gddx/releases/download/build-5/recomp.ini"
 get gddx/NOTICE.md 70d4d7fe81566f53988c20d99f6b939387ddcc656c5344b796d649f73f390a54 "$gddx/raw/build-5/NOTICE.md"
+get hldx/us.rcp 8d6e13551b26a375eae66c1d5ca0d4c5923137f92c780334d79b562cc069b3a9 "$hldx/releases/download/build-1/us.rcp"
+get hldx/recomp.ini c2076c6fb864247c5b9ad18e1493dbd4512a9ac2b44dd44f54cf71dca8d45492 "$hldx/releases/download/build-1/recomp.ini"
+get hldx/NOTICE.md ffb77183c12dd41bd52bb46bacea2bbcb977145359a08181f48788e407ff5e59 "$hldx/raw/build-1/NOTICE.md"
 python3 - "$version" "$@" <<'PY'
 import hashlib
 import sys
@@ -38,7 +42,7 @@ files = {'default.xbe': Path('out/launcher/default.xbe').read_bytes(),
                                   ('LICENSE', 'fonts/Archivo-OFL.txt', 'fonts/Rakkas-OFL.txt',
                                                'src/bearssl/LICENSE.txt')),
          'patches/README.md': Path('docs/PATCHES.md').read_bytes()}
-for folder in map(Path, ['out/downloads/tsfp', 'out/downloads/bfdx', 'out/downloads/gddx', 'recomps/vccrystal', 'recomps/swrotscoop', 'recomps/sa-ps2', 'recomps/petitcopter', *others]):
+for folder in map(Path, ['out/downloads/tsfp', 'out/downloads/bfdx', 'out/downloads/gddx', 'out/downloads/hldx', 'recomps/vccrystal', 'recomps/swrotscoop', 'recomps/sa-ps2', 'recomps/petitcopter', *others]):
     for one in folder.iterdir():
         files[f'recomps/{folder.name}/{one.name}'] = one.read_bytes()
 for path, data in files.items():        # what the launcher would refuse
