@@ -169,3 +169,59 @@ uint64_t drive_size(char letter, uint64_t *free_)
 	*free_ = room.QuadPart;
 	return all.QuadPart;
 }
+
+int folder_look(void **state, const char *path, char *name, int size, int *folder, uint32_t *bytes)
+{
+	WIN32_FIND_DATAA found;
+	char pattern[PATH_SIZE + 4];
+	int more;
+
+	if (!*state)
+	{
+		HANDLE handle;
+
+		snprintf(pattern, sizeof(pattern), "%s\\*", path);
+		handle = FindFirstFileA(pattern, &found);
+		if (handle == INVALID_HANDLE_VALUE)
+			return 0;
+		*state = handle;
+		more = 1;
+	}
+	else
+		more = FindNextFileA(*state, &found);
+	while (more && (!strcmp(found.cFileName, ".") || !strcmp(found.cFileName, "..")))
+		more = FindNextFileA(*state, &found);
+	if (!more)
+	{
+		folder_stop(state);
+		return 0;
+	}
+	snprintf(name, size, "%s", found.cFileName);
+	*folder = !!(found.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY);
+	*bytes = found.nFileSizeLow;
+	return 1;
+}
+
+int what_is(const char *path)
+{
+	DWORD attributes = GetFileAttributesA(path);
+
+	return attributes == INVALID_FILE_ATTRIBUTES ? 0 : attributes & FILE_ATTRIBUTE_DIRECTORY ? 2 : 1;
+}
+
+int file_leave(file handle) { return CloseHandle(handle); }
+
+uint32_t file_stamp(const char *path)
+{
+	HANDLE handle = CreateFileA(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+	IO_STATUS_BLOCK status;
+	FILE_NETWORK_OPEN_INFORMATION info;
+	uint32_t stamp = 0;
+
+	if (handle == INVALID_HANDLE_VALUE)
+		return 0;
+	if (NT_SUCCESS(NtQueryInformationFile(handle, &status, &info, sizeof(info), FileNetworkOpenInformation)))
+		stamp = info.LastWriteTime.LowPart / 10000000 * 31 + info.LastWriteTime.HighPart + info.EndOfFile.LowPart * 7 + 1;
+	CloseHandle(handle);
+	return stamp;
+}

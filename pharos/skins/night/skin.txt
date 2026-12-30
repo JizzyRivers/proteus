@@ -1,0 +1,17 @@
+name = night
+by = pharos
+glaze = 0F1A2B
+clay = 24405C
+foot = 0A111D
+light = EAE6D6
+shade = A9B4BC
+quiet = 7F93A6
+ink = 0B1420
+clay_red = F2C46B
+clay_quiet = B9C7D2
+pick = EDB13C
+red = 8E2F1F
+border.games = waves
+border.recent = rays
+pot.games = oil
+clay_words = EAE6D6

@@ -73,6 +73,12 @@ typedef struct
 /* reads what is in the patches folder, how many patches */
 int patches_load(const char *folder, progress_call progress);
 
+/* n what is in this one too */
+int patches_load_more(const char *folder, progress_call progress);
+
+/* one game: what is in this folder. There do not have to be patches for it. 0: no game, or it does not say which */
+int patches_game(const char *folder, const char *name, patch_game *game);
+
 /* the games on a drive there are patches for: adds to games, new count. No game
 is opened for it, only the xbe that starts it */
 int patches_find(const char *root, patch_game *games, int found, int size, progress_call progress);

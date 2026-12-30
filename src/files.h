@@ -52,6 +52,14 @@ void folder_stop(void **state);
 int folder_make(const char *path);
 /* only an empty one */
 int folder_remove(const char *path);
+/* the same with everything in one go: folders n files, also the ones that begin with a dot */
+int folder_look(void **state, const char *path, char *name, int size, int *folder, uint32_t *bytes);
+/* 0: nothing there, 1: a file, 2: a folder */
+int what_is(const char *path);
+/* closes it without waiting till the drive has it. For many in a row, file_close the last one */
+int file_leave(file handle);
+/* another number when somebody wrote in it, 0 if its not there (only in files_xbox.c) */
+uint32_t file_stamp(const char *path);
 /* free bytes on the drive that has this folder, 0 if there is no such drive */
 uint64_t drive_room(const char *path);
 

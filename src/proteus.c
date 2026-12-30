@@ -762,13 +762,13 @@ void name_eye(float x, float y, float size)
 
 		shape_point(x + (50 + 54 * cosf(turn) * (1 + 0.04f * sinf(turn))) * size, y + (50 + 54 * sinf(turn)) * size);
 	}
-	shape_fill(FOAM);
+	shape_fill(EYE);
 	for (k = 0; k < 2; k++)
 	{
 		n = outline(k ? lid : eye, 6, 5, points);
 		for (i = 0; i < n; i++)
 			shape_point(x + (48 + points[i].x * 1.42f) * size, y + (54 + points[i].y * 1.75f) * size);
-		shape_fill(k ? FOAM : INK);
+		shape_fill(k ? EYE : INK);
 		if (!k)
 		{
 			disc(x + 49 * size, y + 53 * size, 17 * size, AMBER);
@@ -917,8 +917,10 @@ void wordmark_make(const char *words, float size)
 
 void wordmark(int left, int top)
 {
-	int y;
+	int x, y;
 
 	for (y = 0; y < name_high; y++)
-		memcpy(&canvas[top + y][left], name[y], sizeof(name[0]));
+		for (x = 0; x < NAME_WIDE; x++)
+			if (name[y][x] != name[0][0])
+				canvas[top + y][left + x] = name[y][x];
 }

@@ -1,0 +1,19 @@
+# the list is on the right in this one
+name = aegean
+by = pharos
+flip = yes
+glaze = 0E3A44
+clay = E4D6B8
+foot = 082329
+light = F4ECD8
+shade = B7CFC8
+quiet = 86AAA8
+ink = 12323A
+clay_red = B4432A
+clay_quiet = 4F6A68
+pick = F08A5D
+red = 8E2F1F
+lines = no
+border.games = waves
+border.everything = waves
+words.games = the harbour

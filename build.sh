@@ -45,8 +45,9 @@ if [ "$1" = test ]; then
 elif [ "$1" = pharos ]; then
   nxdk '
     make -C pharos -j4
-    mkdir -p "$OUT/pharos"
-    cp pharos/bin/default.xbe "$OUT/pharos"'
+    mkdir -p "$OUT/pharos" && rm -rf "$OUT/pharos/skins" "$OUT/pharos/recomps"
+    cp -r pharos/bin/default.xbe pharos/skins recomps "$OUT/pharos"
+    rm -f "$OUT/pharos/recomps/README.md"'
   cp pharos/default.tbn LICENSE out/pharos
   ls -l out/pharos
 else

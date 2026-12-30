@@ -28,6 +28,7 @@ HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE.parent / 'tools'), str(HERE)]
 import images  # noqa: E402
 import make_patch  # noqa: E402
+import made  # noqa: E402
 
 TITLE = 0x544C0001
 CERTIFICATE = 0x200
@@ -60,7 +61,7 @@ class Launcher(unittest.TestCase):
                         '-Wno-format-truncation', '-fsanitize=address,undefined',
                         '-fno-sanitize-recover=all', '-o', cls.cli, HERE / 'cli.c', HERE / 'files_posix.c',
                         HERE / '../src/recomp.c', HERE / '../src/image.c', HERE / '../src/patches.c', HERE / '../src/unzip.c', HERE / '../src/extras.c', HERE / '../src/newest.c', HERE / '../src/update.c',
-                        HERE / '../src/sha256.c'], check=True)
+                        HERE / '../src/trainer.c', HERE / '../src/sha256.c'], check=True)
 
     @classmethod
     def tearDownClass(cls):
@@ -953,6 +954,121 @@ class Launcher(unittest.TestCase):
         self.assertEqual(lines[3:], [f'urs is {crc:08X}, v3, PAL', 'no 720p|for 12345678, NTSC', 'no Misc|for 12345678 +1 more, NTSC',
                                      'no old|for another version, v2, NTSC', 'no blind|no way to check it, NTSC',
                                      'no z|for PD1.xbe, urs does not have that', '[ ] good|somebody|a note'])
+
+    # ---------- trainers
+
+    def cheat_game(self):
+        """a game that has a real header, unlike the others here"""
+        head = made.small_xbe()
+        self.game = bytearray(random.Random(3).randbytes(300_000))
+        self.game[:0x3000] = head
+        self.game[0x1000:0x3000] = random.Random(4).randbytes(0x2000)
+        struct.pack_into('<4I', self.game, 0x300 + 56 + 4, 0x12000, 0x60000, 0x2000, 300_000 - 0x2000)
+        struct.pack_into('<I', self.game, 0x10C, 0x70000)
+        self.custom = custom_of(self.game)
+        self.custom[0x400:0x1000] = self.game[0x400:0x1000]
+        self.put_game(self.folder, self.game)
+
+    def cheats(self, count=3):
+        return made.etm(lambda switches, wants: b'\xC3', count, (TITLE,))
+
+    def assertCheats(self, data, on, was, count=3):
+        """the xbe that was, with a trainer that has these cheats on"""
+        self.assertTrue(made.same_but_one(was, data))
+        table = made.U(data, 0x120) - 0x10000 + (made.U(data, 0x11C) - 1) * 56
+        raw, size = struct.unpack_from('<2I', data, table + 12)
+        self.assertEqual(raw + size, len(data))
+        inside = bytes(data[raw:])
+        self.assertEqual(data[table + 36:table + 56], hashlib.sha1(struct.pack('<I', size) + inside).digest())
+        at = inside.index(b'\x44\x4C') if 0 else inside.index(b'A Game\0somebody\0')
+        names = 4 * (count + 3)
+        self.assertEqual(list(inside[at - names - count:at - names]), on)
+        self.assertEqual(data[0x1000:len(was)], was[0x1000:])
+
+    def used(self):
+        """what starts: out of the folder, or out of the image"""
+        return self.content('default.xbe')
+
+    def test_trainers(self):
+        self.cheat_game()
+        before = self.tree(self.folder)
+        for name, data in (('cheats.etm', self.cheats()), ('cheats.xbtf', None)):
+            with self.subTest(name=name):
+                if not data:
+                    data = made.scramble(made.etm(lambda switches, wants: b'\xC3', 3, (TITLE,), 1))
+                for packed in (True, False):
+                    self.put_patches((name, data), packed=packed)
+                    self.assertEqual(self.patches()[0], 'patches 1')
+                    lines = self.patches('0')
+                    self.assertIn('rows 4 other 0', lines[2])
+                    self.assertEqual([line.strip()[4:].split('|')[0] for line in lines[3:7]], ['trainer', 'cheat 0', 'cheat 1', 'cheat 2'], lines)
+                    self.assertIn('after 0', ' '.join(self.patches('0', '1101')))
+                    self.assertCheats(self.used(), [1, 0, 1], self.game)
+                    self.assertEqual(self.content('default-original.xbe'), self.game)
+                    self.assertEqual([line.strip()[1] for line in self.patches('0')[3:7]], list('xx x'))
+                    self.patches('0', '1010')
+                    self.assertCheats(self.used(), [0, 1, 0], self.game)
+                    self.patches('0', '0000')
+                    self.assertEqual(self.tree(self.folder), before)
+
+    def test_a_trainer_with_one_cheat(self):
+        self.cheat_game()
+        self.put_patches(('one.etm', self.cheats(1)))
+        lines = self.patches('0')
+        self.assertIn('rows 1 ', lines[2])
+        self.patches('0', '1')
+        self.assertCheats(self.used(), [1], self.game, 1)
+
+    def test_a_trainer_with_patches_and_a_recomp(self):
+        self.cheat_game()
+        self.both()
+        folder = self.root / 'patches'
+        (folder / 'cheats.etm').write_bytes(self.cheats())
+        env = self.env
+        lines = self.patches('0', **env)
+        rows = [line.strip()[4:].split('|')[0] for line in lines if line.strip()[:1] == '[']
+        self.assertEqual(len(rows), 7, lines)
+        want = ''.join('1' if row not in ('cheat 1',) else '0' for row in rows)
+        lines = self.patches('0', want, **env)
+        self.assertIn('after 0', ' '.join(lines))
+        self.assertCheats(self.used(), [1, 0, 1], self.together)
+        self.patches('0', '0' * len(rows), **env)
+        self.assertEqual(self.used(), self.game)
+
+    def test_a_trainer_in_an_image(self):
+        self.cheat_game()
+        self.pack()
+        self.put_patches(('cheats.etm', self.cheats()))
+        lines = self.patches('0', '1100')
+        self.assertIn('after 0', ' '.join(lines))
+        self.assertIn('state 3 on 1 changed 0', self.patches('0')[2])
+        with self.assertRaises(AssertionError):
+            self.assertInside(self.game)
+
+    def test_a_trainer_that_has_no_place(self):
+        """(the games in the other tests have a header full of nonsense)"""
+        self.put_patches(('cheats.etm', self.cheats()))
+        before = self.tree(self.folder)
+        self.patches('0')
+        self.patches('0', '1111')
+        self.assertEqual(self.tree(self.folder), before)
+
+    def test_broken_trainers(self):
+        self.cheat_game()
+        before = self.tree(self.folder)
+        good, scrambled = self.cheats(), made.scramble(made.etm(lambda switches, wants: b'\xC3', 3, (TITLE,), 1))
+        rng = random.Random(8)
+        for turn in range(60):
+            data = bytearray((good, scrambled)[turn % 2])
+            data = data[:rng.randrange(1, len(data) + 1)] if turn % 3 else data
+            for _ in range(rng.randrange(1, 4)):
+                data[rng.randrange(min(len(data), 90))] = rng.randrange(256)
+            self.put_patches((('a.etm', 'a.xbtf')[turn % 2], bytes(data)), packed=turn % 4 < 2)
+            if self.patches()[0] != 'patches 0' and len(self.patches()) > 1:
+                rows = sum(line.strip()[:1] == '[' for line in self.patches('0'))
+                self.patches('0', '1' * rows)
+                self.patches('0', '0' * rows)
+                self.assertEqual(self.tree(self.folder), before)
 
     def test_title_updates(self):
         self.patched = bytearray(self.game)

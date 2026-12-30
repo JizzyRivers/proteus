@@ -270,7 +270,7 @@ static int may_change(person *who, const char *path, int is_new)
 	}
 	if (strchr(set.locked, path[1]))
 	{
-		say(who, "550 %c: is locked, START on the xbox opens it", path[1]);
+		say(who, "550 %c: is locked, the settings of pharos open it", path[1]);
 		return 0;
 	}
 	if (!is_new)
@@ -1142,6 +1142,7 @@ void ftp_open(int open)
 }
 
 void ftp_lock(const char *locked) { set.locked = locked; }
+void ftp_password(const char *password) { snprintf(set.password, sizeof(set.password), "%s", password); }
 
 void ftp_get(ftp_state *state)
 {

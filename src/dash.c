@@ -10,9 +10,14 @@ and one gets the picture of the picked game, so neither ever holds up the list. 
 #include "emulator.h"
 #include "pharos.h"
 #include "proteus.h"
+#include "console.h"
 #include "ftp.h"
+#include "manager.h"
+#include "mods.h"
 #include "pads.h"
 #include "remote.h"
+#include "settings.h"
+#include "skin.h"
 
 #include <SDL.h>
 #include <SDL_image.h>
@@ -33,9 +38,9 @@ and one gets the picture of the picked game, so neither ever holds up the list. 
 /* which game of which emulator was started, to be there again after it */
 #define PLACE_FILE "D:\\place.txt"
 #define LOG_FILE "D:\\pharos.log"
-/* its there when the ftp server has to stay closed, or when pcs may write on C: */
-#define NO_FTP_FILE "D:\\noftp.txt"
-#define OPEN_C_FILE "D:\\openc.txt"
+#define SETTINGS_FILE "D:\\settings.txt"
+#define SKINS_FOLDER "D:\\skins"
+#define EEPROM_FILE "D:\\eeprom.bin"
 enum { TRIGGER = 12000, SETTLE = 90, NOTICE_TIME = 3000, REPEAT_AFTER = 350, REPEAT_EVERY = 70 };
 
 static const struct { char letter; int partition; } drives[] =
@@ -54,6 +59,8 @@ static pharos_view now = { .all = &drives_have, .shelves = SHELVES, .version = V
 static SDL_GameController *pad;
 static int leaving;
 static DWORD notice_since;
+static settings set;
+static manager filing;
 
 /* ---------- picture */
 
@@ -126,19 +133,39 @@ static void wait_for_drives(void)
 /* ---------- the network, n how the console is */
 
 extern struct netif *g_pnetif;
-enum { CABLE = 1, SMC = 0x20, CPU_HEAT = 9, BOARD_HEAT = 10 };
+enum { CABLE = 1, TOO_HOT = 75 };
 static char ftp_drives[DRIVES + 2];
 static volatile int net_there;
 static int files_came;
+static volatile int skin_changed, got_hot;
+static uint32_t skin_stamp;
+static char skin_folder[PATH_SIZE];	/* "" for the clay one */
+
+/* another number when a file in there is another one */
+static uint32_t stamp_of(const char *folder)
+{
+	char name[60], path[PATH_SIZE + 60];
+	void *state = 0;
+	uint32_t sum = 0;
+	int i;
+
+	for (i = 0; folder[0] && i < 40 && folder_next(&state, folder, 1, name, sizeof(name)); i++)
+	{
+		snprintf(path, sizeof(path), "%s\\%s", folder, name);
+		sum = sum * 31 + file_stamp(path);
+	}
+	folder_stop(&state);
+	return sum;
+}
 
 /* the drives come first: both at once would only make both slow */
 static int watcher(void *unused)
 {
-	ftp_settings settings = { .port = 21, .user = "xbox", .password = "xbox", .drives = ftp_drives };
+	ftp_settings serve = { .port = 21, .user = "xbox", .drives = ftp_drives };
 	uint64_t all, left;
-	ULONG heat;
 	MM_STATISTICS memory;
-	int i, count, turn = 0, asked = 0, serving = 0;
+	ftp_state people;
+	int i, count, cpu, board, turn = 0, asked = 0, serving = 0, timed = 0;
 
 	(void)unused;
 	wait_for_drives();
@@ -167,20 +194,32 @@ static int watcher(void *unused)
 				now.trouble = "the router does not answer";
 			if (net_there && !serving)
 			{
-				settings.locked = file_exists(OPEN_C_FILE) ? "" : "C";
-				serving = ftp_start(&settings);
-				if (serving && file_exists(NO_FTP_FILE))
+				serve.locked = set.open_c ? "" : "C";
+				strcpy(serve.password, set.password);
+				serving = ftp_start(&serve);
+				if (serving && !set.ftp)
 					ftp_open(0);
 				remote_start(0);
 			}
 		}
-		if (!now.room || turn % 4)
+		/* (3 tries, a minute between them) */
+		if (net_there && set.net_clock && timed < 3 && turn % 120 == 20)
+			timed = console_ask_time() ? 3 : timed + 1;
+		/* somebody makes a skin over there: show it when it is saved */
+		ftp_get(&people);
+		if (people.people && !people.getting && !skin_changed && turn % 2 && skin_folder[0] && stamp_of(skin_folder) != skin_stamp)
+			skin_changed = 1;
+		if (turn % 4 || !(now.menu || now.files || set.fan))
 			continue;
-		/* (the 1.6 has no other way to ask than this chip, n the older ones have it too) */
-		if (HalReadSMBusValue(SMC, CPU_HEAT, FALSE, &heat) >= 0)
-			now.cpu = heat & 0xFF;
-		if (HalReadSMBusValue(SMC, BOARD_HEAT, FALSE, &heat) >= 0)
-			now.board = heat & 0xFF;
+		console_heat(&cpu, &board);
+		now.cpu = cpu, now.board = board;
+		if (set.fan && cpu >= TOO_HOT && !got_hot)
+		{
+			console_fan(0);
+			got_hot = 1;
+		}
+		if (!now.menu && !now.files)
+			continue;
 		memset(&memory, 0, sizeof(memory));
 		memory.Length = sizeof(memory);
 		MmQueryStatistics(&memory);
@@ -216,7 +255,7 @@ static void network_now(void)
 	{
 		files_came = 0;
 		if (!now.looking)
-			notice("files came in. START n look for new things");
+			files_came = 0, now.files ? (void)0 : notice("files came in. START n look for new things");
 	}
 }
 
@@ -227,10 +266,10 @@ static int may_leave(void)
 	ftp_state state;
 
 	ftp_get(&state);
-	if (!state.getting || (asked && GetTickCount() - asked < 5000))
+	if (!(state.getting || working.running) || (asked && GetTickCount() - asked < 5000))
 		return 1;
 	asked = GetTickCount();
-	notice("a pc is still sending files. again to do it anyway");
+	notice(working.running ? "its still busy w ur files. again to do it anyway" : "a pc is still sending files. again to do it anyway");
 	return 0;
 }
 
@@ -250,7 +289,7 @@ static volatile int card_ready;		/* the other one is what was wanted */
 through (cases, discs) gets the color of the panel behind it */
 static void shrink(const SDL_Surface *from, int most_wide, int most_high, uint32_t *out, int *out_wide, int *out_high)
 {
-	enum { BEHIND_R = INSET >> 16, BEHIND_G = INSET >> 8 & 255, BEHIND_B = INSET & 255 };
+	const uint32_t BEHIND_R = INSET >> 16, BEHIND_G = INSET >> 8 & 255, BEHIND_B = INSET & 255;
 	int wide = most_wide, high = from->h * most_wide / from->w, x, y, i, j;
 
 	if (high > most_high)
@@ -955,20 +994,25 @@ static void start(void)
 
 /* ---------- buttons */
 
+static char input[INPUT_SIZE];		/* what is typed when it is not the search */
+
 static void type(int key)
 {
-	int length = strlen(now.search);
+	char *to = now.input ? input : now.search;
+	int length = strlen(to);
 
-	if (pharos_key(key) == '\b')
+	if (pharos_key(now.keys, key) == '\b')
 	{
 		if (length)
-			now.search[length - 1] = 0;
+			to[length - 1] = 0;
 	}
-	else if (length < SEARCH_SIZE - 1)
+	else if (length < (now.input ? INPUT_SIZE : SEARCH_SIZE) - 1)
 	{
-		now.search[length] = pharos_key(key);
-		now.search[length + 1] = 0;
+		to[length] = pharos_key(now.keys, key);
+		to[length + 1] = 0;
 	}
+	if (now.input)
+		return;
 	now.row = 0;
 	refresh();
 }
@@ -997,78 +1041,870 @@ static void press_gallery(int button)
 	}
 }
 
-/* a file that says yes by being there. 0: could not */
-static int set_file(const char *path, int there)
-{
-	file out;
+/* ---------- the skin, the settings */
 
-	if (!there)
-		return DeleteFileA(path) || !file_exists(path);
-	if (!(out = file_create(path)))
-		return 0;
-	file_close(out);
-	return 1;
+static void save_settings(void)
+{
+	char text[600];
+	int length = settings_write(&set, text, sizeof(text));
+	file out = file_create(SETTINGS_FILE);
+	int good = out && file_write(out, text, length);
+
+	if (out)
+		good &= file_close(out);
+	if (!good)
+		notice("could not write that down, is this a disc?");
 }
 
-static void open_room(void)
+/* a picture of a skin, with its holes */
+static int load_sprite(const char *path, sprite *out, char *why, int size)
 {
-	now.room = 1;
-	now.room_row = 0;
-	now.room_state[ROOM_FTP] = file_exists(NO_FTP_FILE) ? "off" : "on";
-	now.room_state[ROOM_LOCK] = file_exists(OPEN_C_FILE) ? "open" : "locked";
+	SDL_Surface *raw = IMG_Load(path), *flat = 0;
+	int y;
+
+	out->pixels = 0;
+	if (raw && raw->w <= WIDTH && raw->h <= HEIGHT)
+		flat = SDL_ConvertSurfaceFormat(raw, SDL_PIXELFORMAT_ARGB8888, 0);
+	if (!raw)
+		snprintf(why, size, "not a png that works");
+	else if (!flat)
+		snprintf(why, size, "its %dx%d, too big", raw->w, raw->h);
+	if (flat && (out->pixels = malloc(flat->w * flat->h * 4)))
+	{
+		out->wide = flat->w, out->high = flat->h;
+		for (y = 0; y < flat->h; y++)
+			memcpy(out->pixels + y * flat->w, (uint8_t *)flat->pixels + y * flat->pitch, flat->w * 4);
+	}
+	else if (flat)
+		snprintf(why, size, "no memory left for it");
+	SDL_FreeSurface(flat);
+	SDL_FreeSurface(raw);
+	return !!out->pixels;
 }
 
-static void press_room(int button)
+/* puts set.skin on. The clay one when it is gone */
+static void wear(void)
 {
-	int on;
+	char wrong[80] = "", folder[PATH_SIZE];
+
+	snprintf(folder, sizeof(folder), SKINS_FOLDER "\\%s", set.skin);
+	/* (the watcher does not look while this is empty) */
+	skin_folder[0] = 0;
+	if (set.skin[0])
+		skin_stamp = stamp_of(folder);
+	if (!set.skin[0] || !skin_load(folder, load_sprite, wrong, sizeof(wrong)))
+	{
+		if (set.skin[0])
+			notice("that skin has no skin.txt");
+		skin_load(0, 0, wrong, sizeof(wrong));
+	}
+	pharos_dress();
+	if (set.skin[0])
+		strcpy(skin_folder, folder);
+	skin_changed = 0;
+	if (wrong[0])
+		notice(wrong);
+}
+
+static void load_settings(void)
+{
+	static char text[2048];
+	file in = file_open(SETTINGS_FILE);
+	uint32_t length;
+
+	settings_plain(&set);
+	if (in)
+	{
+		length = file_size(in);
+		length = length < sizeof(text) ? length : sizeof(text) - 1;
+		if (file_read(in, text, length))
+		{
+			text[length] = 0;
+			settings_read(&set, text);
+		}
+		file_close(in);
+	}
+	wear();
+	if (set.fan)
+		console_fan(set.fan);
+	if (set.light)
+		console_light(set.light);
+}
+
+/* the folder that comes after (1) or before (-1) this one, "" is the clay one */
+static void next_skin(int way)
+{
+	static char names[SKINS][43];
+	char path[PATH_SIZE];
+	void *state = 0;
+	int count = 1, at = 0, i;
+
+	names[0][0] = 0;
+	while (count < SKINS && folder_next(&state, SKINS_FOLDER, 0, names[count], sizeof(names[0])))
+	{
+		snprintf(path, sizeof(path), SKINS_FOLDER "\\%s\\skin.txt", names[count]);
+		if (file_exists(path))
+			count++;
+	}
+	folder_stop(&state);
+	for (i = 0; i < count; i++)
+		if (!strcmp(names[i], set.skin))
+			at = i;
+	if (count == 1)
+		notice("there r no others. they go in the skins folder");
+	strcpy(set.skin, names[(at + way + count) % count]);
+	wear();
+}
+
+/* ---------- the menus. What each line says is made again after every button */
+
+enum { MENU_MAIN, MENU_SETTINGS, MENU_FILES, MENU_GAME, MENU_MODS };
+enum { MAIN_LOOK, MAIN_FILES, MAIN_SETTINGS, MAIN_RANDOM, MAIN_DISC, MAIN_RESTART, MAIN_OFF, MAIN_ROWS };
+enum { SET_SKIN, SET_SAVER, SET_FTP, SET_PASSWORD, SET_LOCK, SET_CLOCK, SET_ZONE, SET_FAN, SET_LIGHT, SET_EEPROM, SET_CACHES, SET_ROWS };
+enum { FILE_PUT, FILE_COPY, FILE_MOVE, FILE_RENAME, FILE_FOLDER, FILE_DELETE, FILE_ALL, FILE_START, FILE_STOP, FILE_LEAVE, FILE_ROWS };
+enum { GAME_START, GAME_MODS, GAME_FAVOURITE, GAME_ART, GAME_FILES, GAME_ROWS };
+enum { MODS_PUT = PATCH_ROWS, MODS_GET, MODS_LOOK, MODS_OTHER, MODS_LINES = PATCH_ROWS + 6 };
+static int menu_which;
+static pharos_row rows[MODS_LINES];
+static int mods_line[MODS_LINES];	/* what the lines of the mods menu are: a row of the sheet or a MODS_ one */
+static int mods_update, mods_sure;	/* it is the title update of the game. sure: B was pressed w changes */
+
+/* what fits comes first, then what can be done, n at the end what is for another version of the game */
+static void fill_mods(void)
+{
+	static char names[PATCH_ROWS][PATCH_NAME + 4], why[PATCH_ROWS][PATCH_ABOUT + 60], title[80], count[24];
+	const patch_sheet *all = &mods_sheet;
+	int i, k = 0, pass, tools = 0, any = 0;
+
+	snprintf(title, sizeof(title), mods_update ? "mods: update of %s" : "mods: %s", picked() ? picked()->name : "");
+	now.menu_title = title;
+	if (mods.busy && mods.what != MODS_APPLY)
+	{
+		rows[0] = (pharos_row){ "", 0, 0 };
+		now.menu_rows = 1, now.menu_row = 0;
+		return;
+	}
+	for (i = 0; i < all->rows; i++)
+		any |= all->row[i].on;
+	if (all->fit)
+	{
+		mods_line[k] = MODS_PUT;
+		rows[k++] = (pharos_row){ "put it in", mods_changed() ? "not yet" : any ? "its in" : "nothing is in", any ? "turn all of it off n put that in, n its ur own game again" : "turn on what u want, then come back to this one" };
+	}
+	for (pass = 0; pass < 2; pass++)
+	{
+		for (i = pass ? all->fit : 0; i < (pass ? all->rows : all->fit); i++)
+		{
+			const patch_row *one = &all->row[i];
+
+			snprintf(names[i], sizeof(names[i]), "%s%s", one->parent >= 0 ? "   " : "", one->label);
+			snprintf(why[i], sizeof(why[i]), "%s%s%s%s", one->heavy ? "might want 128 MB. " : "", one->more ? "needs other files too. " : "", one->about[0] ? one->about : one->author[0] ? "by " : "",
+				one->about[0] ? "" : one->author);
+			mods_line[k] = i;
+			rows[k++] = (pharos_row){ names[i], one->out ? "no" : one->on ? one->partly ? "partly" : "on" : "off", why[i] };
+		}
+		if (tools++)
+			break;
+		if (mods.update || mods_update)
+		{
+			mods_line[k] = MODS_OTHER;
+			rows[k++] = (pharos_row){ mods_update ? "the game itself" : "its title update", 0, "an update has its own xbe, so its own patches" };
+		}
+		snprintf(count, sizeof(count), "%d here", mods.count);
+		mods_line[k] = MODS_GET;
+		rows[k++] = (pharos_row){ "get jays patches", count, "720p, widescreen n more, by jay n friends, from github" };
+		mods_line[k] = MODS_LOOK;
+		rows[k++] = (pharos_row){ "look for newer dx", 0, "asks the makers of whats in the recomps folder" };
+	}
+	now.menu_rows = k;
+}
+
+static void fill_menu(void)
+{
+	static char saver_words[12], fan_words[12], zone_words[12], put_words[60];
+	int zone = set.zone == ZONE_OF_XBOX ? console_zone() : set.zone;
+	const program *one = picked();
+
+	memset(rows, 0, sizeof(rows));
+	now.menu = rows;
+	if (menu_which == MENU_MODS)
+	{
+		fill_mods();
+		return;
+	}
+	if (menu_which == MENU_MAIN)
+	{
+		now.menu_title = "back room", now.menu_rows = MAIN_ROWS;
+		rows[MAIN_LOOK] = (pharos_row){ "look for new things", 0, "goes over all the drives again" };
+		rows[MAIN_FILES] = (pharos_row){ "files", 0, "copy, move, delete, rename" };
+		rows[MAIN_SETTINGS] = (pharos_row){ "settings", 0, "skins, ftp, fan, light, clock" };
+		rows[MAIN_RANDOM] = (pharos_row){ "u pick one", 0, "goes to any game on this shelf" };
+		rows[MAIN_DISC] = (pharos_row){ "start the disc", 0, 0 };
+		rows[MAIN_RESTART] = (pharos_row){ "restart the xbox", 0, "back to the dash it starts with" };
+		rows[MAIN_OFF] = (pharos_row){ "turn it off", 0, 0 };
+	}
+	else if (menu_which == MENU_SETTINGS)
+	{
+		now.menu_title = "settings", now.menu_rows = SET_ROWS;
+		snprintf(saver_words, sizeof(saver_words), set.saver ? "%d min" : "never", set.saver);
+		snprintf(fan_words, sizeof(fan_words), set.fan ? "%d%%" : "auto", set.fan);
+		snprintf(zone_words, sizeof(zone_words), "%c%d:%02d", zone < 0 ? '-' : '+', abs(zone) / 60, abs(zone) % 60);
+		rows[SET_SKIN] = (pharos_row){ "skin", dress.name, "left n right. ur own go in the skins folder" };
+		rows[SET_SAVER] = (pharos_row){ "screen saver", saver_words, 0 };
+		rows[SET_FTP] = (pharos_row){ "ftp server", set.ftp ? "on" : "off", "so a pc can put things on here" };
+		rows[SET_PASSWORD] = (pharos_row){ "ftp password", set.password, "the user is xbox" };
+		rows[SET_LOCK] = (pharos_row){ "drive C", set.open_c ? "open" : "locked", "locked: nobody breaks the system by accident" };
+		rows[SET_CLOCK] = (pharos_row){ "clock from the net", set.net_clock ? "on" : "off", "asks pool.ntp.org after a start" };
+		rows[SET_ZONE] = (pharos_row){ "time zone", zone_words, 0 };
+		rows[SET_FAN] = (pharos_row){ "fan", fan_words, "at 75 degrees it goes back to auto by itself" };
+		rows[SET_LIGHT] = (pharos_row){ "front light", light_words[set.light], 0 };
+		rows[SET_EEPROM] = (pharos_row){ "back up the eeprom", 0, "eeprom.bin next to pharos. keep it on ur pc, n keep it private" };
+		rows[SET_CACHES] = (pharos_row){ "clear the caches", 0, "X: Y: n Z:, games make them again" };
+	}
+	else if (menu_which == MENU_FILES)
+	{
+		now.menu_title = filing.path, now.menu_rows = FILE_ROWS;
+		snprintf(put_words, sizeof(put_words), work_taken() ? "%d in hand" : "nothing", work_taken());
+		rows[FILE_PUT] = (pharos_row){ work_taken() && work_taken_what() == WORK_MOVE ? "move it here" : "copy it here", put_words, "what u took w copy or move" };
+		rows[FILE_COPY] = (pharos_row){ "copy", 0, "take it, go somewhere, put it there" };
+		rows[FILE_MOVE] = (pharos_row){ "move", 0, "the same, but it goes away here" };
+		rows[FILE_RENAME] = (pharos_row){ "rename", 0, 0 };
+		rows[FILE_FOLDER] = (pharos_row){ "new folder", 0, 0 };
+		rows[FILE_DELETE] = (pharos_row){ "delete", 0, "it asks first" };
+		rows[FILE_ALL] = (pharos_row){ filing.marked ? "mark nothing" : "mark everything", 0, 0 };
+		rows[FILE_START] = (pharos_row){ "start it", 0, "an xbe, or the default.xbe of a folder" };
+		rows[FILE_STOP] = (pharos_row){ "stop the work", working.running ? "busy" : 0, 0 };
+		rows[FILE_LEAVE] = (pharos_row){ "back to the games", 0, 0 };
+	}
+	else
+	{
+		now.menu_title = one ? one->name : "", now.menu_rows = GAME_ROWS;
+		rows[GAME_START] = (pharos_row){ "start it", 0, 0 };
+		rows[GAME_MODS] = (pharos_row){ "mods", 0, "dx, patches n trainers" };
+		rows[GAME_FAVOURITE] = (pharos_row){ "favourite", one && one->favourite ? "yes" : "no", 0 };
+		rows[GAME_ART] = (pharos_row){ "its pictures", 0, 0 };
+		rows[GAME_FILES] = (pharos_row){ "its folder", 0, "to copy, move or delete it" };
+	}
+}
+
+static void open_menu(int which)
+{
+	menu_which = which;
+	now.menu_row = 0;
+	fill_menu();
+}
+
+static void (*when_yes)(void);
+
+static void ask(const char *title, const char *words, void (*yes)(void))
+{
+	static char kept[2][160];
+
+	snprintf(kept[0], sizeof(kept[0]), "%s", title);
+	snprintf(kept[1], sizeof(kept[1]), "%s", words);
+	now.ask = kept[0], now.ask_words = kept[1];
+	when_yes = yes;
+}
+
+static void press_ask(int button)
+{
+	if (button != SDL_CONTROLLER_BUTTON_A && button != SDL_CONTROLLER_BUTTON_B)
+		return;
+	now.ask = 0;
+	if (button == SDL_CONTROLLER_BUTTON_A)
+		when_yes();
+}
+
+/* ---------- the files */
+
+static const char *files_drives(void)
+{
+	static char all[DRIVES + 4];
+
+	/* R: is the disc, when there is one in it that this xbox can read */
+	if (!nxIsDriveMounted('R'))
+		nxMountDrive('R', "\\Device\\CdRom0\\");
+	snprintf(all, sizeof(all), "%s%s", ftp_drives, what_is("R:\\") == 2 ? "R" : "");
+	return all;
+}
+
+static void show_files(const char *path, const char *pick)
+{
+	if (!path[0])
+		manager_drives(&filing, files_drives(), pick);
+	else if (!manager_open(&filing, path, pick))
+	{
+		notice("that folder does not open");
+		if (!now.files)
+			manager_drives(&filing, files_drives(), 0);
+	}
+	if (filing.full)
+		notice("theres more in here than it can show");
+	now.files = &filing;
+}
+
+/* can anything in this folder be changed? It says why not */
+static int may_change(const char *folder)
+{
+	if (!folder[0])
+		notice("go into a drive first");
+	else if (folder[0] == 'C' && !set.open_c)
+		notice("C: is locked, the settings open it");
+	else if (folder[0] == 'R')
+		notice("a disc stays like it is");
+	else if (working.running)
+		notice("one thing at a time, its still busy");
+	else
+		return 1;
+	return 0;
+}
+
+static int worker(void *unused)
+{
+	(void)unused;
+	work_run();
+	return 0;
+}
+
+static void go(const char *to)
+{
+	if (!work_ready(to))
+	{
+		notice(working.trouble[0] ? working.trouble : "nothing to do");
+		return;
+	}
+	if (!SDL_CreateThread(worker, "worker", NULL))
+		work_run();
+}
+
+static void go_delete(void) { go(0); }
+
+enum { INPUT_RENAME, INPUT_FOLDER, INPUT_PASSWORD };
+static int input_what;
+
+static void ask_input(int what, const char *title, const char *start_with)
+{
+	input_what = what;
+	snprintf(input, sizeof(input), "%s", start_with);
+	now.input = input, now.input_for = title;
+	now.typing = 1, now.keys = now.key = 0;
+}
+
+static void typed(void)
+{
+	char from[PATH_SIZE], to[PATH_SIZE], name[INPUT_SIZE];
+	const char *wrong;
+
+	now.input = 0;
+	strcpy(name, input);
+	if (input_what == INPUT_PASSWORD)
+	{
+		if (!name[0] || strlen(name) >= sizeof(set.password))
+		{
+			notice("1 to 31 letters");
+			return;
+		}
+		strcpy(set.password, name);
+		ftp_password(name);
+		save_settings();
+		fill_menu();
+		return;
+	}
+	if ((wrong = manager_name(name)))
+	{
+		notice(wrong);
+		return;
+	}
+	if (!manager_join(to, filing.path, name))
+	{
+		notice("the path gets too long for the xbox");
+		return;
+	}
+	if (input_what == INPUT_FOLDER)
+	{
+		if (what_is(to) || !folder_make(to))
+		{
+			notice(what_is(to) ? "theres one w that name already" : "could not make it");
+			return;
+		}
+	}
+	else
+	{
+		if (!manager_join(from, filing.path, filing.list[filing.row].name) || !strcmp(from, to))
+			return;
+		/* (only other big n small letters is the same file) */
+		if ((_stricmp(from, to) && what_is(to)) || !MoveFileA(from, to))
+		{
+			notice(what_is(to) ? "theres one w that name already" : "could not rename it");
+			return;
+		}
+	}
+	show_files(filing.path, name);
+}
+
+static void start_file(void)
+{
+	char path[PATH_SIZE + 20], device[PATH_SIZE + 60];
+	const entry *one = &filing.list[filing.row];
+
+	if (!filing.path[0] || !filing.count)
+		return;
+	snprintf(path, sizeof(path), one->folder ? "%s\\%s\\default.xbe" : "%s\\%s", filing.path, one->name);
+	if (!is_xbe(path))
+		notice(one->folder ? "theres no default.xbe in it" : "that is nothing to start");
+	else if (filing.path[0] != 'R' && may_leave() && device_path(path, device, sizeof(device)))
+	{
+		black();
+		XLaunchXBE(device);
+		notice("the xbox did not want to start that one");
+	}
+}
+
+static void press_files(int button)
+{
+	char path[PATH_SIZE], up[PATH_SIZE];
+	const char *name;
+	entry *one = &filing.list[filing.row];
 
 	switch (button)
 	{
-	case SDL_CONTROLLER_BUTTON_DPAD_UP: now.room_row = (now.room_row + ROOM_ROWS - 1) % ROOM_ROWS; return;
-	case SDL_CONTROLLER_BUTTON_DPAD_DOWN: now.room_row = (now.room_row + 1) % ROOM_ROWS; return;
+	case SDL_CONTROLLER_BUTTON_DPAD_UP:
+	case SDL_CONTROLLER_BUTTON_DPAD_DOWN:
+		if (filing.count)
+			filing.row = (filing.row + (button == SDL_CONTROLLER_BUTTON_DPAD_UP ? filing.count - 1 : 1)) % filing.count;
+		break;
+	case SDL_CONTROLLER_BUTTON_DPAD_LEFT: filing.row = filing.row > PHAROS_ROWS ? filing.row - PHAROS_ROWS : 0; break;
+	case SDL_CONTROLLER_BUTTON_DPAD_RIGHT:
+		filing.row += PHAROS_ROWS;
+		filing.row = filing.row < filing.count ? filing.row : filing.count ? filing.count - 1 : 0;
+		break;
+	case SDL_CONTROLLER_BUTTON_A:
+		if (!filing.count)
+			break;
+		if (!one->folder)
+			start_file();
+		else if (!filing.path[0])
+		{
+			snprintf(path, sizeof(path), "%s", one->name);
+			show_files(path, 0);
+		}
+		else if (manager_join(path, filing.path, one->name))
+			show_files(path, 0);
+		break;
 	case SDL_CONTROLLER_BUTTON_B:
-	case SDL_CONTROLLER_BUTTON_START: now.room = 0; return;
-	case SDL_CONTROLLER_BUTTON_A: break;
-	default: return;
+		if (!filing.path[0])
+		{
+			now.files = 0;
+			break;
+		}
+		strcpy(path, filing.path);
+		manager_split(path, up, &name);
+		show_files(up, name);
+		break;
+	case SDL_CONTROLLER_BUTTON_X:
+		if (!filing.count || !filing.path[0])
+			break;
+		one->marked ^= 1;
+		filing.marked += one->marked ? 1 : -1;
+		if (filing.row < filing.count - 1)
+			filing.row++;
+		break;
+	case SDL_CONTROLLER_BUTTON_START: open_menu(MENU_FILES); break;
 	}
+}
+
+/* everything on X: Y: n Z:. One after the other, the work is one folder at a time */
+static int cleaner(void *unused)
+{
+	static manager all;
+	static const char letters[] = "XYZ";
+	char device[40], root[3] = "X:";
+	int i, k, good = 1;
+
+	(void)unused;
+	for (i = 0; i < 3; i++)
+	{
+		int mine = !nxIsDriveMounted(letters[i]);
+
+		snprintf(device, sizeof(device), "\\Device\\Harddisk0\\Partition%d\\", 3 + i);
+		if (mine && !nxMountDrive(letters[i], device))
+			continue;
+		root[0] = letters[i];
+		if (manager_open(&all, root, 0) && all.count)
+		{
+			for (k = 0; k < all.count; k++)
+				all.list[k].marked = 1;
+			all.marked = all.count;
+			if (work_take(&all, WORK_DELETE) && work_ready(0))
+			{
+				work_run();
+				good &= working.good;
+				if (!working.good)
+					break;
+			}
+		}
+		if (mine)
+			nxUnmountDrive(letters[i]);
+	}
+	working.good = good;
+	working.done = 1;
+	return 0;
+}
+
+static void go_clean(void)
+{
+	if (working.running)
+		notice("one thing at a time, its still busy");
+	else if (!SDL_CreateThread(cleaner, "cleaner", NULL))
+		cleaner(0);
+}
+
+/* ---------- what the lines do. way: 1 or -1 */
+
+static void set_line(int way, int pressed)
+{
+	static const int saver_steps[] = { 0, 1, 3, 5, 10, 20, 30, 60 };
+	int i, count = sizeof(saver_steps) / sizeof(saver_steps[0]), at = 0;
+
+	switch (now.menu_row)
+	{
+	case SET_SKIN: next_skin(way); break;
+	case SET_SAVER:
+		for (i = 0; i < count; i++)
+			if (set.saver >= saver_steps[i])
+				at = i;
+		set.saver = saver_steps[(at + way + count) % count];
+		break;
+	case SET_FTP: set.ftp ^= 1; ftp_open(set.ftp); break;
+	case SET_LOCK: set.open_c ^= 1; ftp_lock(set.open_c ? "" : "C"); break;
+	case SET_CLOCK: set.net_clock ^= 1; break;
+	case SET_ZONE:
+		at = (set.zone == ZONE_OF_XBOX ? console_zone() : set.zone) + way * 30;
+		set.zone = at > 14 * 60 ? -12 * 60 : at < -12 * 60 ? 14 * 60 : at;
+		break;
+	case SET_FAN:
+		at = set.fan ? set.fan / 10 : 1;
+		at += way;
+		set.fan = at < 2 ? way < 0 && !set.fan ? 100 : 0 : at > 10 ? 0 : at * 10;
+		got_hot = 0;
+		console_fan(set.fan);
+		break;
+	case SET_LIGHT: set.light = (set.light + way + LIGHTS) % LIGHTS; console_light(set.light); break;
+	default:
+		if (!pressed)
+			return;
+		if (now.menu_row == SET_PASSWORD)
+			ask_input(INPUT_PASSWORD, "the new ftp password", set.password);
+		else if (now.menu_row == SET_EEPROM)
+			notice(console_eeprom(EEPROM_FILE) ? "its in eeprom.bin, next to pharos" : "that did not work, try again");
+		else if (now.menu_row == SET_CACHES)
+			ask("clear the caches?", "everything on X: Y: n Z: goes. saves n games r somewhere else, they stay", go_clean);
+		return;
+	}
+	save_settings();
+}
+
+static void start_disc(void)
+{
+	files_drives();
+	if (!file_exists("R:\\default.xbe"))
+		notice("theres no xbox game in the drive");
+	else if (may_leave())
+	{
+		black();
+		XLaunchXBE("\\Device\\CdRom0\\default.xbe");
+		notice("the xbox did not want to start that one");
+	}
+}
+
+static void do_main(void)
+{
 	/* (never while the drives wake up, that can end in error 21) */
-	if (now.room_row >= ROOM_RESTART && !drives_ready)
+	if (!drives_ready && now.menu_row != MAIN_SETTINGS)
 	{
 		notice("one sec, the drives r still waking up");
 		return;
 	}
-	if (now.room_row >= ROOM_RESTART && !may_leave())
-		return;
-	switch (now.room_row)
+	switch (now.menu_row)
 	{
-	case ROOM_SCAN:
-		now.room = 0;
-		look();
+	case MAIN_LOOK: now.menu = 0; look(); break;
+	case MAIN_FILES: now.menu = 0; show_files("", 0); break;
+	case MAIN_SETTINGS: open_menu(MENU_SETTINGS); break;
+	case MAIN_RANDOM:
+		now.menu = 0;
+		if (here->shown_count)
+			now.row = (int)((GetTickCount() * 2654435761u >> 8) % here->shown_count);
 		break;
-	case ROOM_FTP:
-		on = now.room_state[ROOM_FTP][1] == 'f';
-		if (!set_file(NO_FTP_FILE, !on))
-			notice("could not write that down, is this a disc?");
-		ftp_open(on);
-		now.room_state[ROOM_FTP] = on ? "on" : "off";
-		break;
-	case ROOM_LOCK:
-		on = now.room_state[ROOM_LOCK][0] == 'l';
-		if (!set_file(OPEN_C_FILE, on))
-			notice("could not write that down, is this a disc?");
-		ftp_lock(on ? "" : "C");
-		now.room_state[ROOM_LOCK] = on ? "open" : "locked";
-		break;
-	case ROOM_RESTART:
+	case MAIN_DISC: start_disc(); break;
+	case MAIN_RESTART:
+		if (!may_leave())
+			break;
 		black();
 		HalReturnToFirmware(HalRebootRoutine);
 		break;
-	case ROOM_OFF:
+	case MAIN_OFF:
+		if (!may_leave())
+			break;
 		black();
 		HalInitiateShutdown();
 		for (;;)
 			Sleep(1000);
 	}
+}
+
+static void do_file(void)
+{
+	char words[160];
+	int i, count;
+
+	now.menu = 0;
+	switch (now.menu_row)
+	{
+	case FILE_PUT:
+		if (!work_taken())
+			notice("take something first, w copy or move");
+		else if (may_change(filing.path))
+			go(filing.path);
+		break;
+	case FILE_COPY:
+	case FILE_MOVE:
+		if (now.menu_row == FILE_MOVE && !may_change(filing.path))
+			break;
+		if (!work_take(&filing, now.menu_row == FILE_MOVE ? WORK_MOVE : WORK_COPY))
+			notice("theres nothing to take");
+		break;
+	case FILE_RENAME:
+		if (filing.count && may_change(filing.path))
+			ask_input(INPUT_RENAME, "the new name", filing.list[filing.row].name);
+		break;
+	case FILE_FOLDER:
+		if (may_change(filing.path))
+			ask_input(INPUT_FOLDER, "the name of the folder", "");
+		break;
+	case FILE_DELETE:
+		if (!may_change(filing.path))
+			break;
+		if (!(count = work_take(&filing, WORK_DELETE)))
+			break;
+		if (count == 1)
+		{
+			for (i = 0; filing.marked && i < filing.count && !filing.list[i].marked; i++)
+				;
+			i = filing.marked ? i : filing.row;
+			snprintf(words, sizeof(words), "%s on %.2s%s", filing.list[i].name, filing.path, filing.list[i].folder ? ", n all thats in it" : "");
+		}
+		else
+			snprintf(words, sizeof(words), "%d things in %s, n all thats in them", count, filing.path);
+		ask("delete it for good?", words, go_delete);
+		break;
+	case FILE_ALL:
+		if (!filing.path[0])
+			break;
+		count = !filing.marked;
+		for (i = 0; i < filing.count; i++)
+			filing.list[i].marked = count;
+		filing.marked = count ? filing.count : 0;
+		break;
+	case FILE_START: start_file(); break;
+	case FILE_STOP: working.stop = 1; break;
+	case FILE_LEAVE: now.files = 0; break;
+	}
+}
+
+static void open_mods(int update)
+{
+	const program *one = picked();
+
+	if (!one || !mods_go(MODS_OPEN, one->folder, one->name, update))
+		return;
+	mods_update = update;
+	mods_sure = 0;
+	open_menu(MENU_MODS);
+}
+
+static void do_mods(void)
+{
+	int what = mods_line[now.menu_row];
+	const program *one = picked();
+
+	mods_sure = 0;
+	if (what < PATCH_ROWS)
+	{
+		if (what >= mods_sheet.rows || mods_sheet.row[what].out)
+			notice("thats for another version of the game");
+		else
+			patches_turn(&mods_sheet, what);
+	}
+	else if (what == MODS_OTHER)
+		open_mods(!mods_update);
+	else if (what == MODS_PUT)
+	{
+		if (!mods_changed())
+			notice("its like that already");
+		else if (one && may_change(one->folder))
+			mods_go(MODS_APPLY, 0, 0, 0);
+	}
+	else if (!net_there)
+		notice(now.trouble ? now.trouble : "no network");
+	else
+		mods_go(what == MODS_GET ? MODS_JAY : MODS_NEWER, 0, 0, 0);
+}
+
+static void do_game(void)
+{
+	program *one = (program *)picked();
+	char folder[PATH_SIZE], path[PATH_SIZE];
+	const char *name;
+
+	now.menu = 0;
+	if (!one)
+		return;
+	if (!drives_ready)
+	{
+		notice("one sec, the drives r still waking up");
+		return;
+	}
+	switch (now.menu_row)
+	{
+	case GAME_START: start(); break;
+	case GAME_MODS:
+		if (one->kind == KIND_EMULATOR || now.inside)
+			notice("thats for xbox games");
+		else if (may_change(one->folder))
+			open_mods(0);
+		break;
+	case GAME_FAVOURITE:
+		one->favourite ^= 1;
+		library_save_marks(here, marks_file);
+		if (now.shelf == SHELF_FAVOURITES)
+			refresh();
+		break;
+	case GAME_ART:
+		find_pages(one->folder);
+		now.gallery = 1;
+		turn_page(0);
+		break;
+	case GAME_FILES:
+		strcpy(path, one->folder);
+		manager_split(path, folder, &name);
+		show_files(folder, name);
+		break;
+	}
+}
+
+static void press_menu(int button)
+{
+	int way = button == SDL_CONTROLLER_BUTTON_DPAD_LEFT ? -1 : 1;
+
+	switch (button)
+	{
+	case SDL_CONTROLLER_BUTTON_DPAD_UP: now.menu_row = (now.menu_row + now.menu_rows - 1) % now.menu_rows; break;
+	case SDL_CONTROLLER_BUTTON_DPAD_DOWN: now.menu_row = (now.menu_row + 1) % now.menu_rows; break;
+	case SDL_CONTROLLER_BUTTON_START: now.menu = 0; return;
+	case SDL_CONTROLLER_BUTTON_BACK: now.menu = 0; return;
+	case SDL_CONTROLLER_BUTTON_B:
+		if (menu_which == MENU_SETTINGS)
+		{
+			open_menu(MENU_MAIN);
+			now.menu_row = MAIN_SETTINGS;
+		}
+		else if (menu_which == MENU_MODS)
+		{
+			if (mods_changed() && mods_sheet.fit && !mods_sure)
+			{
+				mods_sure = 1;
+				notice("its not in yet. B again to leave it");
+				return;
+			}
+			open_menu(MENU_GAME);
+			now.menu_row = GAME_MODS;
+		}
+		else
+			now.menu = 0;
+		return;
+	case SDL_CONTROLLER_BUTTON_DPAD_LEFT:
+	case SDL_CONTROLLER_BUTTON_DPAD_RIGHT:
+	case SDL_CONTROLLER_BUTTON_A:
+		if (menu_which == MENU_SETTINGS)
+			set_line(way, button == SDL_CONTROLLER_BUTTON_A);
+		else if (button != SDL_CONTROLLER_BUTTON_A)
+			break;
+		else if (menu_which == MENU_MAIN)
+			do_main();
+		else if (menu_which == MENU_FILES)
+			do_file();
+		else if (menu_which == MENU_MODS)
+			do_mods();
+		else
+			do_game();
+		break;
+	}
+	if (now.menu)
+		fill_menu();
+}
+
+static DWORD touched;
+
+/* once for every picture: what went on by itself */
+static void tick(void)
+{
+	static char login[60];
+	static DWORD clocked;
+	DWORD time = GetTickCount();
+
+	now.waiting = work_taken(), now.waiting_move = work_taken_what() == WORK_MOVE;
+	now.job = working.running ? &working : 0;
+	snprintf(login, sizeof(login), "xbox n %s", set.password);
+	now.login = login;
+	if (time - clocked >= 1000)
+	{
+		clocked = time;
+		console_clock(now.clock, sizeof(now.clock), set.zone == ZONE_OF_XBOX ? console_zone() : set.zone);
+	}
+	now.doing = mods.busy ? mods.stop ? "stopping" : mods.step : 0;
+	now.doing_what = mods.name, now.doing_percent = mods.percent, now.doing_stop = mods.can_stop && !mods.stop;
+	if (mods.done && !mods.busy)
+	{
+		mods.done = 0;
+		if (now.menu && menu_which == MENU_MODS)
+		{
+			if (mods.what == MODS_OPEN || mods.what == MODS_JAY)
+				now.menu_row = 0;
+			fill_menu();
+			if (mods.words[0])
+				notice(mods.words);
+			else if (mods.what == MODS_OPEN && !mods_sheet.fit)
+				notice(mods_sheet.rows ? "theres some, but for another version" : "theres nothing for this one yet");
+		}
+	}
+	if (working.done && !working.running)
+	{
+		char words[80];
+
+		working.done = 0;
+		if (working.good)
+			snprintf(words, sizeof(words), "done, %u things", (unsigned)working.files);
+		else
+			snprintf(words, sizeof(words), "%s", working.trouble[0] ? working.trouble : "stopped");
+		notice(words);
+		if (now.files)
+		{
+			char name[60];
+
+			snprintf(name, sizeof(name), "%s", filing.count ? filing.list[filing.row].name : "");
+			show_files(filing.path, name);
+		}
+	}
+	if (skin_changed)
+		wear();
+	if (got_hot == 1)
+	{
+		got_hot = 2;
+		set.fan = 0;
+		notice("it got too hot, the fan is on auto again");
+	}
+	if (set.saver && !now.saver && !now.looking && !working.running && !mods.busy && time - touched > (DWORD)set.saver * 60000)
+		now.saver = 1;
 }
 
 /* what somebody asked for by ftp */
@@ -1077,7 +1913,7 @@ static void take_wish(void)
 	char path[PATH_SIZE + 20], device[PATH_SIZE + 60];
 	int what;
 
-	if (!drives_ready || !(what = ftp_wish(path, sizeof(path))))
+	if (!drives_ready || mods.busy || !(what = ftp_wish(path, sizeof(path))))
 		return;
 	/* (the answer goes out first) */
 	Sleep(300);
@@ -1103,15 +1939,22 @@ static void press(int button)
 			stop_looking = 1;
 		return;
 	}
+	mods_stir();
+	if (mods.busy)
+	{
+		if (button == SDL_CONTROLLER_BUTTON_B)
+			mods.stop = 1;
+		return;
+	}
 	now.notice[0] = 0;
+	if (now.ask)
+	{
+		press_ask(button);
+		return;
+	}
 	if (now.gallery)
 	{
 		press_gallery(button);
-		return;
-	}
-	if (now.room)
-	{
-		press_room(button);
 		return;
 	}
 	if (now.typing)
@@ -1123,11 +1966,26 @@ static void press(int button)
 		case SDL_CONTROLLER_BUTTON_DPAD_LEFT: now.key = (now.key + keys - 1) % keys; break;
 		case SDL_CONTROLLER_BUTTON_DPAD_RIGHT: now.key = (now.key + 1) % keys; break;
 		case SDL_CONTROLLER_BUTTON_A: type(now.key); break;
+		case SDL_CONTROLLER_BUTTON_Y: now.keys = now.input ? (now.keys + 1) % KEY_SETS : 0; break;
 		case SDL_CONTROLLER_BUTTON_X: type(keys - 1); break;
-		case SDL_CONTROLLER_BUTTON_B:
 		case SDL_CONTROLLER_BUTTON_START:
-		case SDL_CONTROLLER_BUTTON_RIGHTSHOULDER: now.typing = 0; break;
+			now.typing = 0;
+			if (now.input)
+				typed();
+			break;
+		case SDL_CONTROLLER_BUTTON_B:
+		case SDL_CONTROLLER_BUTTON_RIGHTSHOULDER: now.typing = 0; now.input = 0; break;
 		}
+		return;
+	}
+	if (now.menu)
+	{
+		press_menu(button);
+		return;
+	}
+	if (now.files)
+	{
+		press_files(button);
 		return;
 	}
 	if (!drives_ready && (button == SDL_CONTROLLER_BUTTON_A || button == SDL_CONTROLLER_BUTTON_Y))
@@ -1175,7 +2033,7 @@ static void press(int button)
 			leave_emulator();
 		break;
 	/* (SDL's names for the black and the white one) */
-	case SDL_CONTROLLER_BUTTON_RIGHTSHOULDER: now.typing = 1; break;
+	case SDL_CONTROLLER_BUTTON_RIGHTSHOULDER: now.typing = 1; now.input = 0; now.keys = 0; break;
 	case SDL_CONTROLLER_BUTTON_LEFTSHOULDER: now.row = library_letter(here, now.row, 1); break;
 	case SDL_CONTROLLER_BUTTON_START:
 		if (now.inside)
@@ -1184,14 +2042,24 @@ static void press(int button)
 				start_folder(inside.folder, mark_emulator);
 		}
 		else
-			open_room();
+			open_menu(MENU_MAIN);
 		break;
 	case SDL_CONTROLLER_BUTTON_BACK:
-		leaving = may_leave();
-		if (!drives_ready)
-			notice("one sec, the drives r still waking up");
+		if (picked())
+			open_menu(MENU_GAME);
 		break;
 	}
+}
+
+/* 0: that button only woke it up */
+static DWORD touched;
+static int awake(void)
+{
+	int slept = now.saver;
+
+	touched = GetTickCount();
+	now.saver = 0;
+	return !slept;
 }
 
 static void take_buttons(void)
@@ -1202,7 +2070,8 @@ static void take_buttons(void)
 	int button;
 
 	while ((button = remote_button()) >= 0)
-		press(button);
+		if (awake())
+			press(button);
 	while (pads_ready() && SDL_PollEvent(&event))
 	{
 		if (event.type == SDL_CONTROLLERDEVICEADDED && !pad)
@@ -1217,6 +2086,8 @@ static void take_buttons(void)
 			held = -1;
 		else if (event.type == SDL_CONTROLLERBUTTONDOWN)
 		{
+			if (!awake())
+				continue;
 			press(event.cbutton.button);
 			held = event.cbutton.button == SDL_CONTROLLER_BUTTON_DPAD_UP || event.cbutton.button == SDL_CONTROLLER_BUTTON_DPAD_DOWN
 				? event.cbutton.button : -1;
@@ -1240,11 +2111,12 @@ static void scroll(void)
 	DWORD time = GetTickCount();
 	int step;
 
-	if (now.looking || now.gallery || now.room || !here->shown_count || left == right)
+	if (now.looking || now.gallery || now.menu || now.files || now.ask || !here->shown_count || left == right)
 	{
 		way = 0;
 		return;
 	}
+	awake();
 	if (way != right - left)
 	{
 		way = right - left;
@@ -1280,6 +2152,7 @@ int main(void)
 	unsigned long sent = LDT_FROM_DASHBOARD;
 
 	XGetLaunchInfo(&sent, &sent_data);
+	load_settings();
 	screen_start();
 	pads_start();
 	remote_busy(1);
@@ -1313,6 +2186,7 @@ int main(void)
 		/* (files that move get all the time they want, the screen takes what is left) */
 		SetThreadPriority(GetCurrentThread(), now.ftp_busy ? THREAD_PRIORITY_BELOW_NORMAL : THREAD_PRIORITY_NORMAL);
 		take_wish();
+		tick();
 		if (now.looking)
 			now.found = now.inside ? emulator_has.count : drives_have.count;
 		if (look_done)

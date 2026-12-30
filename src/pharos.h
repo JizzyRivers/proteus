@@ -10,9 +10,14 @@ everything that is on the drives. Drawn from a description, like screens.h. */
 
 #include "about.h"
 #include "library.h"
+#include "manager.h"
+#include "skin.h"
 
-enum { PHAROS_ROWS = 11, KEYS_WIDE = 10, KEYS_HIGH = 4, SEARCH_SIZE = 24, ART_WIDE = 200, ART_HIGH = 283,
+enum { PHAROS_ROWS = 11, MENU_ROWS = 10, KEYS_WIDE = 10, KEYS_HIGH = 4, KEY_SETS = 3, SEARCH_SIZE = 24, INPUT_SIZE = 43, ART_WIDE = 200, ART_HIGH = 283,
 	BIG_WIDE = 560, BIG_HIGH = 350 };
+
+/* one line of a menu. state: what it is set to, 0 for nothing. why: a few words about it */
+typedef struct { const char *name, *state, *why; } pharos_row;
 
 typedef struct
 {
@@ -21,7 +26,8 @@ typedef struct
 	const char *what;
 	const char *inside;			/* the emulator whose games these are, or 0 */
 	int shelf, shelves, row;		/* how many shelves there are to go round */
-	int typing, key;			/* the letters are up, and which of them */
+	int typing, key, keys;			/* the letters are up, and which of them of which set */
+	const char *input, *input_for;		/* 0: they are for the search */
 	char search[SEARCH_SIZE];
 	/* of the one that is picked: ready 0 while it is still coming */
 	int ready, art_wide, art_high;		/* 0: there is no picture */
@@ -32,10 +38,22 @@ typedef struct
 	const uint32_t *big;
 	int reading;				/* this page is its words */
 	const char *caption;
-	/* his back room: what can be done, and how the console is */
-	int room, room_row;
-	const char *room_state[8];		/* ROOM_ROWS: what is behind each, "on" and so on */
+	/* a menu on the glaze, n on the clay how the console is */
+	const pharos_row *menu;			/* 0: none */
+	const char *menu_title;
+	int menu_rows, menu_row;
+	/* the files. waiting: what was taken to be put down somewhere */
+	const manager *files;			/* 0: not looking at them */
+	int waiting, waiting_move;
+	const work *job;			/* 0 when nothing is copied or so */
+	const char *doing, *doing_what;	/* the mods: 0 when they are not busy */
+	int doing_percent, doing_stop;	/* -1: no idea how far. stop: B does that */
+	/* a question over everything else: A yes, B no */
+	const char *ask, *ask_words;
+	int saver;				/* only his eye, on black */
+	char clock[10];
 	char address[20];			/* "" while there is no network */
+	const char *login;			/* how to get in by ftp */
 	const char *trouble;			/* why not */
 	int ftp, ftp_people, ftp_busy;
 	unsigned ftp_speed;			/* KB a second */
@@ -48,12 +66,11 @@ typedef struct
 	const char *version;
 } pharos_view;
 
-enum { ROOM_SCAN, ROOM_FTP, ROOM_LOCK, ROOM_RESTART, ROOM_OFF, ROOM_ROWS };
-
 void pharos_draw(const pharos_view *what, uint32_t now);
 
 /* what a key of the search types, 8 for the one that takes the last one away */
-char pharos_key(int key);
-extern const char *const pharos_shelves[SHELVES];
+char pharos_key(int set, int key);
+/* after another skin was put on */
+void pharos_dress(void);
 
 #endif

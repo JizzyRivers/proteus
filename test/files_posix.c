@@ -112,3 +112,36 @@ uint64_t drive_room(const char *path)
 
 	return statvfs(path, &info) ? 0 : (uint64_t)info.f_bavail * info.f_frsize;
 }
+
+int what_is(const char *path)
+{
+	struct stat info;
+
+	return stat(path, &info) ? 0 : S_ISDIR(info.st_mode) ? 2 : 1;
+}
+
+int folder_look(void **state, const char *path, char *name, int size, int *folder, uint32_t *bytes)
+{
+	struct dirent *entry;
+	struct stat info;
+	char whole[1000];
+
+	if (!*state && !(*state = opendir(path)))
+		return 0;
+	while ((entry = readdir(*state)))
+	{
+		if (!strcmp(entry->d_name, ".") || !strcmp(entry->d_name, ".."))
+			continue;
+		snprintf(whole, sizeof(whole), "%s/%s", path, entry->d_name);
+		if (stat(whole, &info))
+			continue;
+		snprintf(name, size, "%s", entry->d_name);
+		*folder = S_ISDIR(info.st_mode);
+		*bytes = (uint32_t)info.st_size;
+		return 1;
+	}
+	folder_stop(state);
+	return 0;
+}
+
+int file_leave(file handle) { return !fclose(handle); }

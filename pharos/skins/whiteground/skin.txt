@@ -1,0 +1,20 @@
+# the white pots from athens, w thin drawings on them
+name = white ground
+by = pharos
+glaze = EDE3CE
+clay = DCCDB0
+foot = 2A1E18
+light = 2E211A
+shade = 8A7560
+quiet = 8A7560
+ink = 2A1E18
+clay_red = 9A2E1C
+clay_quiet = 6A5442
+pick = D0683C
+red = 7A1F12
+grain = no
+border.games = lotus
+pot.games = oil
+pot.apps = jug
+foot_words = EDE3CE
+eye = F8F1E0

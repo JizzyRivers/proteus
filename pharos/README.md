@@ -12,9 +12,12 @@ proteus as a whole dash. the lighthouse, it shows u everything thats on the isla
 - starts the game straight in the emulator, for the ones that take that (it checks). quit n ur back in pharos on that game
 - favourites, recents, search
 - its own ftp server, user n password `xbox`. every drive is a folder in there, C: is locked till u open it
-- START is the back room: look for new things, ftp on/off, lock C:, restart, turn off. drives, temps n the address r in there too
+- **mods**: BACK on a game, then mods. dx versions, crystal edition, jays patches n trainers, all switches in one list, only what fits ur version. put it in n the game starts like that, all off n its ur own again. works in a folder n in a `.cci` / `.iso`. jays whole collection n newer dx builds come in over the cable. got nomad on there w patches already? it uses those. [docs/PATCHES.md](../docs/PATCHES.md)
+- **skins**: one text file n whatever pngs u want, it changes while u save it over ftp. [docs/SKINS.md](../docs/SKINS.md)
+- a file manager: copy, move, rename, delete, new folders, across drives. it never writes over something thats there
+- START is the back room: look for new things, files, u pick one, the disc, restart, turn off, n the settings: skin, screen saver, ftp, clock from the net, fan, front light, eeprom backup, clear the caches. drives, temps n the address r in there too
 
-it looks like greek pots: black glaze, clay, a pot for every kind of thing n an eye that lets a vine grow around the box art. all of it is drawn by code (`src/pottery.c`), keep it like that n keep it calm
+out of the box it looks like greek pots: dark clay, light clay, a pot for every kind of thing n an eye that lets a vine grow around the box art. all of it is drawn by code (`src/pottery.c`), keep it like that n keep it calm
 
 ## the ftp
 
@@ -22,13 +25,12 @@ on a real xbox w a 100 mbit cable: 9 MB a second up, 10 down. 10 connections at 
 
 dont open it to the internet, ftp has no secrets
 
-on a real xbox (64 mb, cerbios): 1532 things found, the list is there in 0.2 seconds n it checks em behind that (20 seconds, u can go on). 2 tb partitions take the xbox 5 to 10 seconds each to wake up, u can look thru the list while it does. an emulator w 584 games opens in 0.15. startin a game n comin back only ran in xemu so far
+on a real xbox (64 mb, cerbios): 1532 things found, the list is there in 0.2 seconds n it checks em behind that (20 seconds, u can go on). 2 tb partitions take the xbox 5 to 10 seconds each to wake up, u can look thru the list while it does. an emulator w 584 games opens in 0.15. startin a game works on the real one too, comin back into the emulator list only ran in xemu so far
 
 ## wat it needs, grab one
 
 - **preview videos.** theyre xmv n nxdk has no player for that. this is the big one
-- a file manager on the xbox itself
-- settings (ftp name n password r fixed for now), skins
+- music, n a way to look at ur saves
 - friends n whos playin wat, from [xboxhomebrew.store](https://xboxhomebrew.store)
 - emulators that want somethin else than a file name (mame n friends)
 
@@ -40,7 +42,7 @@ on a real xbox (64 mb, cerbios): 1532 things found, the list is there in 0.2 sec
 NXDK_DIR=/path/to/nxdk ./build.sh pharos
 ```
 
-wats in `out/pharos` goes in a folder like `E:\Apps\Pharos`
+wats in `out/pharos` goes in a folder like `E:\Apps\Pharos`. the dx games go in its `recomps` folder, same as nomad
 
 ## work on it w a real xbox
 
@@ -71,6 +73,11 @@ on a devkit or in cerbios debug mode the monitor has the network, so there its `
 | `src/emulator.c` | whats in an emulator n how to start a game in it |
 | `src/about.c` | the words about a game |
 | `pharos/family.c`, `src/proteus.c` | the lighthouse, the eye, the letters n the colors |
+| `src/mods.c` | the mods menu gets its own thread here, `src/patches.c` n `src/recomp.c` do the work (same ones as nomad) |
+| `src/trainer.c`, `tools/trainer.s` | puts a trainer in an xbe, n the bit of code that runs it (`test/trainer.py` runs it on a made-up cpu, n one ran on a real xbox) |
+| `src/skin.c`, `pharos/skins` | skins |
+| `src/manager.c` | the file manager (`test/manager.c`) |
+| `src/console.c`, `src/settings.c` | fan, light, temps, clock, n what u set |
 | `src/pads.c` | the controllers come up on the side |
 | `src/remote.c` | the DEV thing |
 

@@ -2,6 +2,7 @@
 
 #include "patches.h"
 #include "sha256.h"
+#include "trainer.h"
 #include "unzip.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -19,12 +20,14 @@ enum
 
 /* ---------- the patches folder */
 
+enum { IS_JMP, IS_PF, IS_ETM, IS_XBTF };
+
 typedef struct
 {
 	uint32_t title[TITLES];
 	unzip_entry where;		/* at = 0 and size = 0: a loose file */
 	uint16_t from;			/* which container */
-	uint8_t is_pf, bad;
+	uint8_t is_pf, bad;		/* is_pf: IS_ */
 	uint32_t disc;			/* the version its maker says it is for, 0 if they do not */
 	char region[24];
 	char name[PATCH_NAME], kind[24], author[PATCH_AUTHOR];
@@ -46,6 +49,10 @@ static char *copy(char *to, int size, const char *from, int length)
 	snprintf(to, size, "%.*s", length, from);
 	for (length = (int)strlen(to); length && to[length - 1] == ' '; length--)
 		to[length - 1] = 0;
+	/* (what the letters here do not have, and a new line would end one in the note) */
+	for (length = 0; to[length]; length++)
+		if ((unsigned char)to[length] < ' ' || (unsigned char)to[length] > '~')
+			to[length] = (unsigned char)to[length] == 0x92 ? '\'' : ' ';
 	return to;
 }
 
@@ -212,7 +219,34 @@ static int read_head(patch_file *to, const char *name, char *text)
 
 static int wanted(const char *name)
 {
-	return (ends_with(name, ".jmp") || ends_with(name, ".pf")) && !strstr(name, "buggy patches");
+	return (ends_with(name, ".jmp") || ends_with(name, ".pf") || ends_with(name, ".etm") || ends_with(name, ".xbtf")) && !strstr(name, "buggy patches");
+}
+
+static uint8_t kind_of(const char *name)
+{
+	return ends_with(name, ".pf") ? IS_PF : ends_with(name, ".etm") ? IS_ETM : ends_with(name, ".xbtf") ? IS_XBTF : IS_JMP;
+}
+
+/* a trainer has no lines to read: it needs all of it */
+static uint8_t whole[TRAINER_MOST + 1];
+
+static int read_trainer_head(patch_file *to, const char *name, uint32_t length)
+{
+	const char *only = strrchr(name, '/'), *back = strrchr(name, '\\');
+	trainer one;
+	int i;
+
+	only = only ? only + 1 : name;
+	if (back && back + 1 > only)
+		only = back + 1;
+	if (!trainer_read(&one, whole, length, to->is_pf == IS_XBTF))
+		return 0;
+	to->key = key_of(only);
+	for (i = 0; i < TRAINER_IDS; i++)
+		to->title[i] = one.title[i];
+	copy(to->name, sizeof(to->name), one.name, -1);
+	strcpy(to->kind, "trainer");
+	return to->name[0] != 0;
 }
 
 typedef struct { file zip; progress_call progress; } loading;
@@ -244,7 +278,14 @@ static int from_zip(void *with, const char *name, const unzip_entry *entry)
 	memset(to, 0, sizeof(*to));
 	to->where = *entry;
 	to->from = (uint16_t)container_count;
-	to->is_pf = (uint8_t)ends_with(name, ".pf");
+	to->is_pf = kind_of(name);
+	if (to->is_pf >= IS_ETM)
+	{
+		if (entry->size <= TRAINER_MOST && unzip_read(work->zip, entry, whole, entry->size)
+			&& read_trainer_head(to, name, entry->size) && !again(to))
+			file_count++;
+		return 1;
+	}
 	if (!unzip_read(work->zip, entry, (uint8_t *)head, length))
 		return 1;
 	head[length] = 0;
@@ -268,7 +309,19 @@ static void loose(const char *path)
 	length = length < HEAD ? length : HEAD;
 	memset(to, 0, sizeof(*to));
 	to->from = (uint16_t)container_count;
-	to->is_pf = (uint8_t)ends_with(path, ".pf");
+	to->is_pf = kind_of(path);
+	if (to->is_pf >= IS_ETM)
+	{
+		length = file_size(from);
+		good = length && length <= TRAINER_MOST && file_read(from, whole, length);
+		file_close(from);
+		if (good && read_trainer_head(to, path, length) && !again(to))
+		{
+			strcpy(containers[container_count++], path);
+			file_count++;
+		}
+		return;
+	}
 	good = good && file_read(from, head, length);
 	file_close(from);
 	if (!good)
@@ -323,6 +376,12 @@ int patches_load(const char *folder, progress_call progress)
 	if (snprintf(path, sizeof(path), "%s%s" PATCHES_JAY_FILE, folder, SLASH) < PATH_SIZE)
 		from_container(path, progress);
 	fetched = file_count;
+	load(folder, FILE_DEPTH, progress);
+	return file_count;
+}
+
+int patches_load_more(const char *folder, progress_call progress)
+{
 	load(folder, FILE_DEPTH, progress);
 	return file_count;
 }
@@ -407,29 +466,56 @@ static int add_game(patch_game *games, int found, int size, uint32_t title, cons
 	return found + 1;
 }
 
-static int find_games(const char *folder, int depth, patch_game *games, int found, int size, progress_call progress)
+/* is there a game in this folder? first: its image, "" if it has none */
+static int game_in(const char *folder, char first[PATH_SIZE], uint32_t *title)
 {
-	char name[PATH_SIZE], path[PATH_SIZE], first[PATH_SIZE] = "";
+	char name[PATH_SIZE], path[PATH_SIZE];
 	void *state = 0;
-	uint32_t title;
 
+	first[0] = 0;
+	*title = 0;
 	while (!first[0] && folder_next(&state, folder, 1, name, sizeof(name)))
 		if (image_name(name))
 			strcpy(first, name);
 	folder_stop(&state);
 	if (snprintf(path, sizeof(path), "%s%sdefault.xbe", folder, SLASH) >= PATH_SIZE)
-		return found;
+		return 0;
 	/* (after a power cut the player's own one may have its other name) */
 	if (!first[0] && !file_exists(path))
 		recomp_mend(folder);
-	if (first[0] || file_exists(path))
-	{
-		/* the xbe that starts an image mostly knows its game. If not, the image does */
-		title = file_exists(path) ? recomp_title(folder, "") : 0;
-		if (first[0] && !title)
-			title = recomp_title(folder, first);
+	if (!first[0] && !file_exists(path))
+		return 0;
+	/* the xbe that starts an image mostly knows its game. If not, the image does */
+	*title = file_exists(path) ? recomp_title(folder, "") : 0;
+	if (first[0] && !*title)
+		*title = recomp_title(folder, first);
+	return 1;
+}
+
+int patches_game(const char *folder, const char *name, patch_game *game)
+{
+	char first[PATH_SIZE];
+	uint32_t title;
+
+	memset(game, 0, sizeof(*game));
+	if (!game_in(folder, first, &title) || !title || strlen(folder) >= PATH_SIZE || strlen(first) >= sizeof(game->image))
+		return 0;
+	game->title = title;
+	copy(game->name, sizeof(game->name), name, -1);
+	strcpy(game->folder, folder);
+	strcpy(game->image, first);
+	see_note(game);
+	return 1;
+}
+
+static int find_games(const char *folder, int depth, patch_game *games, int found, int size, progress_call progress)
+{
+	char name[PATH_SIZE], path[PATH_SIZE], first[PATH_SIZE];
+	void *state = 0;
+	uint32_t title;
+
+	if (game_in(folder, first, &title))
 		return add_game(games, found, size, title, folder, first);
-	}
 	if (!depth)
 		return found;
 	while (found < size && folder_next(&state, folder, 0, name, sizeof(name)))
@@ -555,7 +641,7 @@ int patches_recall(patch_game *games, int size, const char *path)
 
 /* ---------- what is in a patch */
 
-enum { SEARCH, OFFSET, APPEND, MEDIA, REGION };
+enum { SEARCH, OFFSET, APPEND, MEDIA, REGION, TRAINER, CHEAT };
 
 typedef struct
 {
@@ -582,6 +668,7 @@ typedef struct
 	uint32_t where;				/* the ones it is for, for records that do not say it themselves */
 	uint32_t crc[CRCS];
 	char about[PATCH_ABOUT];
+	trainer cheats;				/* for the TRAINER record */
 } patch;
 
 static record *add_record(patch *to, int what)
@@ -947,6 +1034,29 @@ static void patch_free(patch *one)
 	memset(one, 0, sizeof(*one));
 }
 
+/* the trainer itself, and its cheats: off till somebody wants them. One with a single cheat is that cheat */
+static void read_trainer(patch *to, uint32_t length, int kind)
+{
+	record *one;
+	int i;
+
+	if (length > TRAINER_MOST || !trainer_read(&to->cheats, (uint8_t *)to->text, length, kind == IS_XBTF) || !add_record(to, TRAINER))
+	{
+		to->bad = 1;
+		return;
+	}
+	for (i = 0; i < to->cheats.cheats; i++)
+	{
+		if (!(one = add_record(to, CHEAT)))
+			return;
+		one->at = i;
+		one->off = to->cheats.cheats > 1;
+		one->label = to->cheats.cheat[i];
+		one->label_length = (int)strlen(one->label);
+	}
+	copy(to->about, sizeof(to->about), to->cheats.cheats > 1 ? to->cheats.by : to->cheats.cheat[0], -1);
+}
+
 /* text is its own from now on */
 static int patch_take(patch *to, char *text, uint32_t length, int is_pf)
 {
@@ -955,7 +1065,9 @@ static int patch_take(patch *to, char *text, uint32_t length, int is_pf)
 	memset(to, 0, sizeof(*to));
 	if (!(to->text = text))
 		return 0;
-	if (is_pf)
+	if (is_pf >= IS_ETM)
+		read_trainer(to, length, is_pf);
+	else if (is_pf)
 		read_pf(to, to->text);
 	else
 		read_jmp(to, (uint8_t)to->text[0] == 0xEF && length > 3 ? to->text + 3 : to->text);
@@ -1092,6 +1204,36 @@ static int is_on(const record *one, const extras *also)
 	return 0;
 }
 
+/* the last ones to go in, so what is there is right already: it may go over it */
+static int put_over(void *with, uint32_t at, const uint8_t *data, uint32_t length)
+{
+	body *xbe = with;
+	step *steps = xbe->steps;
+	int count = xbe->count, good;
+
+	xbe->count = 0, xbe->steps = 0;
+	if (count == xbe->most)
+	{
+		step *more = realloc(steps, (xbe->most + 128) * sizeof(*more));
+
+		if (!more)
+		{
+			xbe->count = count, xbe->steps = steps;
+			return 0;
+		}
+		steps = more;
+		xbe->most += 128;
+	}
+	/* (change looks at nothing when there are no steps) */
+	xbe->steps = steps + count;
+	xbe->most -= count;
+	good = change(xbe, at, data, length, PATCH_ROWS);
+	xbe->most += count;
+	xbe->steps = steps;
+	xbe->count = count + good;
+	return good;
+}
+
 /* how much of a patch was found, in all of the xbes it is for */
 typedef struct { int found, missing, already; } tally;
 
@@ -1141,6 +1283,20 @@ static int put_in(body *xbe, const patch *from, int which, int version, const ex
 				return FITS_NOT;
 			if (!change(xbe, one->at, one->put, one->length, owner))
 				return FITS_NOT;
+			break;
+		case TRAINER:
+		{
+			uint8_t on[TRAINER_CHEATS] = { 0 };
+			int k;
+
+			for (k = i + 1; k < from->count; k++)
+				if (from->all[k].what == CHEAT)
+					on[from->all[k].at] = (uint8_t)is_on(&from->all[k], also);
+			if (!trainer_put(&from->cheats, on, xbe->data, &xbe->size, xbe->room, put_over, xbe))
+				return FITS_NOT;
+			break;
+		}
+		case CHEAT:
 			break;
 		case MEDIA:
 		case REGION:
@@ -1555,7 +1711,7 @@ static uint32_t appended(const patch *one)
 	int i;
 
 	for (i = 0; i < one->count; i++)
-		all += one->all[i].what == APPEND ? one->all[i].length : 0;
+		all += one->all[i].what == APPEND ? one->all[i].length : one->all[i].what == TRAINER ? trainer_room(&one->cheats) : 0;
 	return all;
 }
 
@@ -1637,11 +1793,11 @@ static void add_rows(patch_sheet *sheet, int which, const patch *from, int fits)
 			continue;
 		copy(label, sizeof(label), from->all[i].label, from->all[i].label_length);
 		/* (some have a web page there) */
-		if (strstr(label, "http"))
+		if (!label[0] || strstr(label, "http"))
 			continue;
 		for (j = parent + 1; j < sheet->rows && strcmp(sheet->row[j].label, label); j++)
 			;
-		if (j < sheet->rows || small++ == 6)
+		if (j < sheet->rows || (small++ >= 6 && from->all[0].what != TRAINER))
 			continue;
 		row = &sheet->row[sheet->rows++];
 		memset(row, 0, sizeof(*row));
@@ -1721,7 +1877,7 @@ static void left_out(patch_row *row, const patch_sheet *sheet, int which, const 
 
 static int by_kind(const patch_file *one)
 {
-	return strstr(one->kind, "480") ? 0 : strstr(one->kind, "720") ? 1
+	return one->is_pf >= IS_ETM ? 4 : strstr(one->kind, "480") ? 0 : strstr(one->kind, "720") ? 1
 		: same_letters(one->kind, "wide", 4) || strstr(one->kind, "21x9") ? 2 : 3;
 }
 
@@ -1903,7 +2059,7 @@ int patches_open(const patch_game *game, patch_sheet *sheet, progress_call progr
 	recomp_check(&sheet->custom, &sheet->install, progress);
 	add_xbe(sheet, "default.xbe");
 	read_note_xbes(sheet);
-	for (kind = 0; kind < 4; kind++)
+	for (kind = 0; kind < 5; kind++)
 		for (i = 0; i < file_count; i++)
 		{
 			for (j = 0; j < TITLES && files[i].title[j] != game->title; j++)

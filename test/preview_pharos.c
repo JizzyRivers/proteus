@@ -8,7 +8,9 @@ PREVIEW_PHAROS.C: pictures of the dashboard's screens on a pc.
 #include "pharos.h"
 #include "proteus.h"
 
+#include <png.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <time.h>
 
@@ -57,6 +59,25 @@ static void icon(void)
 	fclose(out);
 }
 
+static int png_sprite(const char *path, sprite *out, char *why, int size)
+{
+	png_image png = { .version = PNG_IMAGE_VERSION };
+
+	if (!png_image_begin_read_from_file(&png, path))
+	{
+		snprintf(why, size, "%s", png.message);
+		return 0;
+	}
+	png.format = PNG_FORMAT_BGRA;
+	out->wide = png.width, out->high = png.height;
+	out->pixels = malloc(PNG_IMAGE_SIZE(png));
+	if (out->pixels && png_image_finish_read(&png, 0, out->pixels, 0, 0))
+		return 1;
+	snprintf(why, size, "%s", png.message);
+	free(out->pixels);
+	return 0;
+}
+
 int main(int count, char **words)
 {
 	static char page[16384];
@@ -65,9 +86,26 @@ int main(int count, char **words)
 	int i, stopped = 0;
 	FILE *in;
 
+	if (count > 3 && !strcmp(words[1], "-skin"))
+	{
+		char wrong[120];
+
+		if (!skin_load(words[2], png_sprite, wrong, sizeof(wrong)))
+			printf("there is no skin.txt in %s\n", words[2]);
+		else if (wrong[0])
+			printf("%s\n", wrong);
+		words += 2, count -= 2;
+	}
+	else
+		skin_plain(&dress);
+	pharos_dress();
 	if (count < 3)
+	{
+		printf("preview [-skin FOLDER] OUT DRIVE...\n");
 		return 1;
+	}
 	folder = words[1];
+	strcpy(v.clock, "21:45");
 	icon();
 	library_begin(&all);
 	for (i = 2; i < count; i++)
@@ -139,16 +177,40 @@ int main(int count, char **words)
 		v.big = big, v.big_wide = 480, v.big_high = 330;
 		shot(&v, "gallery");
 	}
-	v.gallery = 0, v.room = 1, v.room_row = 1;
+	v.gallery = 0;
 	strcpy(v.address, "192.168.1.50");
+	v.login = "user n password: xbox";
 	v.ftp = v.ftp_busy = 1, v.ftp_people = 3, v.ftp_speed = 9216 + 300;
 	strcpy(v.ftp_last, "a long name of some game on it.iso");
-	v.room_state[ROOM_FTP] = "on", v.room_state[ROOM_LOCK] = "locked";
 	v.cpu = 48, v.board = 39, v.memory = 41, v.drives = 4;
 	v.drive[0].letter = 'C', v.drive[0].all = 500, v.drive[0].free = 100;
 	v.drive[1].letter = 'E', v.drive[1].all = 4880, v.drive[1].free = 2100;
 	v.drive[2].letter = 'F', v.drive[2].all = 1900000, v.drive[2].free = 700000;
 	v.drive[3].letter = 'G', v.drive[3].all = 1900000, v.drive[3].free = 31000;
-	shot(&v, "room");
+	{
+		static const pharos_row rows[] = { { "skin", "clay", "left n right change it" }, { "ftp server", "on", 0 }, { "drive C", "locked", "locked: nothing can change the system by accident" },
+			{ "screen saver", "5 min", 0 }, { "fan", "auto", 0 }, { "front light", "auto", 0 }, { "clock from the internet", "on", 0 }, { "time zone", "+1:00", 0 },
+			{ "ftp password", "xbox", 0 }, { "back up the eeprom", 0, 0 }, { "clear the caches", 0, 0 } };
+		static manager some;
+		static work w = { .what = WORK_COPY, .running = 1, .files = 120, .all_files = 418, .bytes = 1700000000, .all_bytes = 4100000000u, .name = "textures_level_2.dat" };
+
+		v.menu = rows, v.menu_rows = 11, v.menu_row = 2, v.menu_title = "settings";
+		shot(&v, "menu");
+		v.ask = "clear the caches?", v.ask_words = "games make them again when they need them. saves stay";
+		shot(&v, "ask");
+		v.ask = 0, v.menu = 0;
+		manager_open(&some, words[2], 0);
+		some.row = some.count / 2;
+		if (some.count > 3)
+			some.list[1].marked = some.list[2].marked = 1, some.marked = 2;
+		v.files = &some, v.waiting = 3;
+		shot(&v, "files");
+		v.job = &w;
+		shot(&v, "job");
+		v.typing = 1, v.input = "New Folder", v.input_for = "the new name";
+		shot(&v, "input");
+		v.typing = 0, v.files = 0, v.saver = 1;
+		shot(&v, "saver");
+	}
 	return 0;
 }

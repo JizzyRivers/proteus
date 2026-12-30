@@ -34,6 +34,7 @@ int ftp_start(const ftp_settings *settings);
 void ftp_open(int open);
 /* other drives that nothing can be changed on */
 void ftp_lock(const char *locked);
+void ftp_password(const char *password);
 void ftp_get(ftp_state *state);
 /* the answer is on its way already when this says something */
 int ftp_wish(char *path, int size);

@@ -10,18 +10,24 @@ beard draws between him and the menu. */
 
 /* the two of them are one family: the eye, the cream and the ink are the same */
 #ifdef PHAROS
-/* a pot from athens: black glaze on the left, bare clay on the right */
-enum
-{
-	SHEET = 0x1D1512, INSET = 0xC8723F, BAND = 0x120C0A, FOAM = 0xF1E4CB, FOAM_SHADE = 0xC9AE8E,
-	INK = 0x1E1512, AMBER = 0xE58B4E, HANDS = 0x8E2F1F, QUIET = 0xA88B76
-};
+/* whatever the skin says (skin.h) */
+#include "skin.h"
+#define SHEET dress.glaze
+#define INSET dress.clay
+#define BAND dress.foot
+#define FOAM dress.light
+#define FOAM_SHADE dress.shade
+#define INK dress.ink
+#define AMBER dress.pick
+#define HANDS dress.red
+#define QUIET dress.quiet
+#define EYE dress.eye
 #else
 /* nomad: the desert when the sun is gone */
 enum
 {
 	SHEET = 0x5C2B2A, INSET = 0x431F21, BAND = 0x2A1417, FOAM = 0xF1E4CB, FOAM_SHADE = 0xC4B49C,
-	INK = 0x1E1512, AMBER = 0xEDB13C, HANDS = 0xD2552C, QUIET = 0xCDA593
+	INK = 0x1E1512, AMBER = 0xEDB13C, HANDS = 0xD2552C, QUIET = 0xCDA593, EYE = 0xF1E4CB
 };
 #endif
 
