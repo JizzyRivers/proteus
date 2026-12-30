@@ -1,16 +1,27 @@
 #!/bin/sh
-# Builds in nxdk's docker image, on a copy.
-#   ./build.sh        out/launcher/: goes in a folder on the console's hard
+# Builds on ur own pc, always on a copy. With NXDK_DIR set it uses that nxdk (on
+# windows: from msys2), without it nxdk's docker image.
+#   ./build.sh        out/launcher/: nomad. goes in a folder on the console's hard
 # drive, with whatever is in recomps/
+#   ./build.sh pharos out/pharos/: pharos, the dash
 #   ./build.sh test   out/ProteusTest.iso: the launcher with two
 # made-up games that it puts on E: itself. For xemu, or a console, with no real game
 set -e
 cd "$(dirname "$0")"
 mkdir -p out
 
+# what to do is in $1, $OUT is out/
 nxdk() {
-  docker run --rm --network none -v "$PWD":/launcher:ro -v "$PWD/out":/out xboxdev/nxdk:latest sh -ec '
-    mkdir /work && cd /launcher && cp -r Makefile src test recomps /work && cd /work
+  if [ -n "$NXDK_DIR" ]; then
+    work=$(mktemp -d)
+    git ls-files Makefile src pharos test recomps | tar -cf - -T - | tar -xf - -C "$work"
+    code=0
+    (export OUT="$PWD/out" NXDK_DIR PATH="$NXDK_DIR/bin:$PATH"; cd "$work" && sh -ec "$1") || code=$?
+    rm -rf "$work"
+    return $code
+  fi
+  docker run --rm --network none -e OUT=/out -v "$PWD":/launcher:ro -v "$PWD/out":/out xboxdev/nxdk:latest sh -ec '
+    mkdir /work && cd /launcher && cp -r Makefile src pharos test recomps /work && cd /work
     eval "$("$NXDK_DIR/bin/activate" -s)"
     '"$1"'
     chown -R '"$(id -u):$(id -g)"' /out'
@@ -23,19 +34,26 @@ if [ "$1" = test ]; then
       cp -r test/testgame "$which"
       sed -i "1i #define WHICH \"$which\"" "$which/main.c"
       make -C "$which" -j4
-      cp "$which/bin/default.xbe" "/out/test/$which.xbe"
+      cp "$which/bin/default.xbe" "$OUT/test/$which.xbe"
     done'
   python3 test/testgame/make.py out/test
   nxdk '
-    mkdir -p bin && cp -r /out/test/games /out/test/recomps bin
+    mkdir -p bin && cp -r "$OUT/test/games" "$OUT/test/recomps" bin
     make -j4 CFLAGS="-O2 -Wall -DTEST_GAME"
-    cp Proteus.iso /out/ProteusTest.iso'
+    cp Nomad.iso "$OUT/ProteusTest.iso"'
   ls -l out/ProteusTest.iso
+elif [ "$1" = pharos ]; then
+  nxdk '
+    make -C pharos -j4
+    mkdir -p "$OUT/pharos"
+    cp pharos/bin/default.xbe "$OUT/pharos"'
+  cp pharos/default.tbn LICENSE out/pharos
+  ls -l out/pharos
 else
   nxdk '
     make -j4
-    mkdir -p /out/launcher && rm -rf /out/launcher/recomps
-    cp -r bin/default.xbe recomps /out/launcher
-    rm -f /out/launcher/recomps/README.md'
+    mkdir -p "$OUT/launcher" && rm -rf "$OUT/launcher/recomps"
+    cp -r bin/default.xbe recomps "$OUT/launcher"
+    rm -f "$OUT/launcher/recomps/README.md"'
   find out/launcher -type f
 fi

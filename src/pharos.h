@@ -6,6 +6,8 @@ everything that is on the drives. Drawn from a description, like screens.h. */
 #ifndef PHAROS_H
 #define PHAROS_H
 
+#define PHAROS		/* its colors in proteus.h */
+
 #include "about.h"
 #include "library.h"
 

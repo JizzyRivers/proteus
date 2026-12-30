@@ -23,13 +23,13 @@ on a real xbox (64 mb, cerbios): 1532 things found, the list is there in 0.2 sec
 
 ## build it
 
-[nxdk](https://github.com/XboxDev/nxdk) set up, then in this folder
+[nxdk](https://github.com/XboxDev/nxdk) set up, then one folder up
 
 ```
-make NXDK_DIR=/path/to/nxdk
+NXDK_DIR=/path/to/nxdk ./build.sh pharos
 ```
 
-`bin/default.xbe` goes in a folder like `E:\Apps\Pharos`
+wats in `out/pharos` goes in a folder like `E:\Apps\Pharos`
 
 ## work on it w a real xbox
 
@@ -56,6 +56,7 @@ on a devkit or in cerbios debug mode the monitor has the network, so there its `
 | `src/library.c` | the list n the lookin around (`test/library.c`) |
 | `src/emulator.c` | whats in an emulator n how to start a game in it |
 | `src/about.c` | the words about a game |
+| `pharos/family.c`, `src/proteus.c` | the lighthouse, the eye, the letters n the colors |
 | `src/pads.c` | the controllers come up on the side |
 | `src/remote.c` | the DEV thing |
 

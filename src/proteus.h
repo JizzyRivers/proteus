@@ -8,11 +8,22 @@ beard draws between him and the menu. */
 
 #include "draw.h"
 
+/* the two of them are one family: the eye, the cream and the ink are the same */
+#ifdef PHAROS
+/* the sea at night, and the light over it */
 enum
 {
-	SHEET = 0x1F4C53, INSET = 0x173B42, BAND = 0x12262B, FOAM = 0xF1E4CB, FOAM_SHADE = 0xB9C0AC,
-	INK = 0x1E1512, AMBER = 0xE0A92F, HANDS = 0xD2552C, QUIET = 0x8FB3AE
+	SHEET = 0x1B2A4A, INSET = 0x121D36, BAND = 0x0B1224, FOAM = 0xF1E4CB, FOAM_SHADE = 0xAFB2BC,
+	INK = 0x1E1512, AMBER = 0xF2B134, HANDS = 0xD2552C, QUIET = 0x93A3C8
 };
+#else
+/* nomad: the desert when the sun is gone */
+enum
+{
+	SHEET = 0x5C2B2A, INSET = 0x431F21, BAND = 0x2A1417, FOAM = 0xF1E4CB, FOAM_SHADE = 0xC4B49C,
+	INK = 0x1E1512, AMBER = 0xEDB13C, HANDS = 0xD2552C, QUIET = 0xCDA593
+};
+#endif
 
 enum { MAN, LION, SERPENT, LEOPARD, BOAR, WATER, TREE, SHAPES };
 
@@ -48,7 +59,12 @@ void bare_line(void);
 void drop(float x, float y, float length);
 void seal(float x, float y, float size, float up);
 /* once, before the first frame: it uses the canvas */
-void wordmark_make(void);
-void wordmark(void);
+/* 0.44 is as big as it gets */
+void wordmark_make(const char *words, float size);
+void wordmark(int left, int top);
+/* the picture of each, 256 x 256 at size 1 */
+void emblem_nomad(float x, float y, float size);
+void emblem_pharos(float x, float y, float size, float turn);
+void name_eye(float x, float y, float size);
 
 #endif

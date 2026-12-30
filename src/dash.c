@@ -9,6 +9,7 @@ and one gets the picture of the picked game, so neither ever holds up the list. 
 #include "draw.h"
 #include "emulator.h"
 #include "pharos.h"
+#include "proteus.h"
 #include "pads.h"
 #include "remote.h"
 
@@ -44,7 +45,7 @@ static emulator inside;
 static char marks_file[32] = MARKS_FILE;
 static pharos_view now = { .all = &drives_have, .shelves = SHELVES, .version = VERSION, .what = "" };
 static SDL_GameController *pad;
-static int running = 1;
+static int leaving;
 static DWORD notice_since;
 
 /* ---------- picture */
@@ -128,7 +129,7 @@ static volatile int card_ready;		/* the other one is what was wanted */
 through (cases, discs) gets the color of the panel behind it */
 static void shrink(const SDL_Surface *from, int most_wide, int most_high, uint32_t *out, int *out_wide, int *out_high)
 {
-	enum { BEHIND_R = 0x17, BEHIND_G = 0x3B, BEHIND_B = 0x42 };	/* INSET */
+	enum { BEHIND_R = INSET >> 16, BEHIND_G = INSET >> 8 & 255, BEHIND_B = INSET & 255 };
 	int wide = most_wide, high = from->h * most_wide / from->w, x, y, i, j;
 
 	if (high > most_high)
@@ -961,7 +962,11 @@ static void press(int button)
 		else
 			look();
 		break;
-	case SDL_CONTROLLER_BUTTON_BACK: running = 0; break;
+	case SDL_CONTROLLER_BUTTON_BACK:
+		leaving = 1;
+		if (!drives_ready)
+			notice("one sec, the drives r still waking up");
+		break;
 	}
 }
 
@@ -1075,7 +1080,8 @@ int main(void)
 			refresh();
 	}
 	back_to_place(sent == LDT_TITLE);
-	while (running)
+	/* (a restart while the drives wake up ends in error 21, seen on a real one) */
+	while (!leaving || !drives_ready)
 	{
 		take_buttons();
 		scroll();

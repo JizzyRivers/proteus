@@ -6,6 +6,7 @@ PREVIEW_PHAROS.C: pictures of the dashboard's screens on a pc.
 
 #include "draw.h"
 #include "pharos.h"
+#include "proteus.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -36,6 +37,26 @@ static void shot(const pharos_view *v, const char *name)
 	fclose(out);
 }
 
+/* the picture other dashboards show for it: tools/icon.py makes default.tbn from this */
+static void icon(void)
+{
+	static const uint8_t header[54] = { 'B', 'M', [2] = 0x36, 0, 0x04, [10] = 54, [14] = 40,
+		[18] = 0, 1, [22] = 0, 1, [26] = 1, [28] = 32 };
+	char path[300];
+	FILE *out;
+	int y;
+
+	rectangle(0, 0, WIDTH, HEIGHT, SHEET);
+	emblem_pharos(0, 0, 1, 0.6f);
+	snprintf(path, sizeof(path), "%s/icon.bmp", folder);
+	if (!(out = fopen(path, "wb")))
+		return;
+	fwrite(header, 1, 54, out);
+	for (y = 255; y >= 0; y--)
+		fwrite(canvas[y], 4, 256, out);
+	fclose(out);
+}
+
 int main(int count, char **words)
 {
 	static char page[16384];
@@ -47,6 +68,7 @@ int main(int count, char **words)
 	if (count < 3)
 		return 1;
 	folder = words[1];
+	icon();
 	library_begin(&all);
 	for (i = 2; i < count; i++)
 		library_look(&all, words[i], 1, 0, &stopped);

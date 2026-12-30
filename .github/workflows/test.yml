@@ -1,4 +1,5 @@
 name: test
+# only the tests on a pc. the builds are made at home, w ./build.sh
 on: [push, pull_request]
 permissions:
   contents: read
@@ -11,16 +12,3 @@ jobs:
       # ubuntu lets asan down with its random addresses otherwise
       - run: sudo sysctl vm.mmap_rnd_bits=28
       - run: python3 test/test.py
-  build:
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v4
-      - run: ./build.sh
-      - run: ./build.sh test
-      - uses: actions/upload-artifact@v4
-        with:
-          name: launcher
-          path: |
-            out/launcher
-            out/ProteusTest.iso

@@ -99,8 +99,8 @@ static void header(void)
 		text_fit(LEFT, 60, LIST - LEFT - 8, FACE_ACTION, 3, FOAM, v->inside);
 	else
 	{
-		x = (int)text(LEFT, 60, FACE_BIG, FOAM, "pharos");
-		text(x + 10, 60, FACE_KEY, AMBER, v->version);
+		wordmark(LEFT - 12, 14);
+		text(LEFT + 158, 60, FACE_KEY, AMBER, v->version);
 	}
 	/* the shelf, with its neighbours */
 	x = (int)text(LEFT, 92, FACE_ACTION, AMBER, pharos_shelves[v->shelf]) + 8;
@@ -245,7 +245,13 @@ static void looking(uint32_t now)
 	char line[40];
 	int i;
 
-	text(LEFT, 60, FACE_BIG, FOAM, "pharos");
+	wordmark(LEFT - 12, 14);
+	rectangle(LIST + 10, 0, WIDTH, BOTTOM, INSET);
+	emblem_pharos(SIDE - 28, 92, 1, now % 12566 * 0.001f);
+	/* (its light and its sea go over the edges) */
+	rectangle(0, 72, LIST + 8, BOTTOM, SHEET);
+	rectangle(LIST + 8, 0, LIST + 10, BOTTOM, mix(SHEET, FOAM, 0.25f));
+	rectangle(0, BOTTOM, WIDTH, HEIGHT, BAND);
 	text_fit(LEFT, 190, LIST - LEFT - 10, v->inside ? FACE_ACTION : FACE_TITLE, v->inside ? 3 : 1, FOAM, v->inside ? v->inside : "going over the island");
 	snprintf(line, sizeof(line), v->inside ? "%d games so far" : "%d found so far", v->found);
 	text(LEFT, 220, FACE_ACTION, AMBER, line);
@@ -262,6 +268,11 @@ void pharos_draw(const pharos_view *what, uint32_t now)
 	static const button typing[] = { { "A", "type" }, { "X", "delete" }, { "B", "done" } };
 	static const button stop[] = { { "B", "stop" } };
 
+	static int made;
+
+	if (!made)
+		wordmark_make("pharos", 0.27f);
+	made = 1;
 	v = what;
 	text_rows(0, HEIGHT);
 	grounds(now);

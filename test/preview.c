@@ -6,6 +6,7 @@ PREVIEW.C: pictures of every screen without an Xbox, and how long they take.
   ./preview FOLDER      writes .bmp files */
 
 #include "draw.h"
+#include "proteus.h"
 #include "screens.h"
 
 #include <stdio.h>
@@ -36,6 +37,26 @@ static void shot(const view *v, const char *name, int wait)
 	fclose(out);
 }
 
+/* the picture other dashboards show for it: tools/icon.py makes default.tbn from this */
+static void icon(void)
+{
+	static const uint8_t header[54] = { 'B', 'M', [2] = 0x36, 0, 0x04, [10] = 54, [14] = 40,
+		[18] = 0, 1, [22] = 0, 1, [26] = 1, [28] = 32 };
+	char path[300];
+	FILE *out;
+	int y;
+
+	rectangle(0, 0, WIDTH, HEIGHT, SHEET);
+	emblem_nomad(0, 0, 1);
+	snprintf(path, sizeof(path), "%s/icon.bmp", folder);
+	if (!(out = fopen(path, "wb")))
+		return;
+	fwrite(header, 1, 54, out);
+	for (y = 255; y >= 0; y--)
+		fwrite(canvas[y], 4, 256, out);
+	fclose(out);
+}
+
 int main(int count, char **words)
 {
 	static const char *const names[10] = { "TimeSplitters Future Perfect", "Dog Colonel", "Eleven Lamps", "Harbour Nine",
@@ -52,6 +73,7 @@ int main(int count, char **words)
 	int i;
 
 	folder = count > 1 ? words[1] : ".";
+	icon();
 	for (i = 0; i < 10; i++)
 	{
 		snprintf(list[i].name, RECOMP_NAME, "%s", names[i]);

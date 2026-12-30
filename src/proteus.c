@@ -724,29 +724,38 @@ static void pen(float x, float y, float size, const stroke *points, int count)
 	}
 }
 
-static void write_name(float x, float y, float size)
-{
-	static const struct { int x, count; stroke points[9]; } strokes[] =
-	{
-		{ 0, 6, { {12,2,0}, {19,30,0}, {20,90,0}, {16,120,0}, {4,133,0}, {-14,140,0} } },
-		{ 0, 7, { {18,22,0}, {44,0,0}, {74,10,0}, {84,46,0}, {68,86,0}, {40,98,0}, {22,88,0} } },
-		{ 106, 3, { {4,4,0}, {12,24,0}, {13,100,0} } },
-		{ 106, 3, { {13,38,0}, {34,8,0}, {56,4,0} } },
-		{ 284, 5, { {24,-44,0}, {20,20,0}, {20,70,0}, {34,98,0}, {60,86,0} } },
-		{ 284, 2, { {-6,10,0}, {56,4,0} } },
-		{ 358, 9, { {14,54,0}, {52,48,0}, {66,28,0}, {46,2,0}, {20,14,0}, {8,48,0}, {20,84,0}, {46,100,0}, {74,82,0} } },
-		{ 452, 6, { {2,4,0}, {10,24,0}, {10,70,0}, {30,98,0}, {58,84,0}, {70,56,0} } },
-		{ 452, 4, { {70,4,0}, {70,70,0}, {76,96,0}, {88,94,0} } },
-		{ 560, 8, { {66,14,0}, {42,2,0}, {20,18,0}, {30,42,0}, {54,60,0}, {58,84,0}, {34,100,0}, {4,90,0} } }
-	};
-	point points[30];
-	unsigned i;
-	int k, n;
+/* every letter from its own left side. wide: where the next one begins */
+typedef struct { char letter; int wide, count; struct { int count; stroke points[9]; } strokes[2]; } letter;
 
-	for (i = 0; i < sizeof(strokes) / sizeof(strokes[0]); i++)
-		pen(x + strokes[i].x * size, y, size, strokes[i].points, strokes[i].count);
-	/* the o is his eye */
-	x += 168 * size;
+static const letter letters[] =
+{
+	{ 'p', 106, 2, { { 6, { {12,2,0}, {19,30,0}, {20,90,0}, {16,120,0}, {4,133,0}, {-14,140,0} } },
+		{ 7, { {18,22,0}, {44,0,0}, {74,10,0}, {84,46,0}, {68,86,0}, {40,98,0}, {22,88,0} } } } },
+	{ 'r', 62, 2, { { 3, { {4,4,0}, {12,24,0}, {13,100,0} } }, { 3, { {13,38,0}, {34,8,0}, {56,4,0} } } } },
+	{ 'o', 116, 0, { { 0 } } },
+	{ 't', 74, 2, { { 5, { {24,-44,0}, {20,20,0}, {20,70,0}, {34,98,0}, {60,86,0} } }, { 2, { {-6,10,0}, {56,4,0} } } } },
+	{ 'e', 94, 1, { { 9, { {14,54,0}, {52,48,0}, {66,28,0}, {46,2,0}, {20,14,0}, {8,48,0}, {20,84,0}, {46,100,0}, {74,82,0} } } } },
+	{ 'u', 108, 2, { { 6, { {2,4,0}, {10,24,0}, {10,70,0}, {30,98,0}, {58,84,0}, {70,56,0} } },
+		{ 4, { {70,4,0}, {70,70,0}, {76,96,0}, {88,94,0} } } } },
+	{ 's', 80, 1, { { 8, { {66,14,0}, {42,2,0}, {20,18,0}, {30,42,0}, {54,60,0}, {58,84,0}, {34,100,0}, {4,90,0} } } } },
+	{ 'n', 106, 2, { { 3, { {2,4,0}, {11,24,0}, {12,100,0} } },
+		{ 6, { {12,40,0}, {34,8,0}, {58,6,0}, {69,32,0}, {70,76,0}, {86,96,0} } } } },
+	{ 'm', 164, 2, { { 3, { {2,4,0}, {11,24,0}, {12,100,0} } },
+		{ 9, { {12,40,0}, {32,8,0}, {54,8,0}, {63,34,0}, {64,100,0}, {64,40,0}, {86,8,0}, {110,8,0}, {120,34,0} } } } },
+	{ 'a', 104, 2, { { 8, { {68,20,0}, {50,2,0}, {24,10,0}, {8,46,0}, {14,84,0}, {34,99,0}, {56,84,0}, {68,56,0} } },
+		{ 4, { {70,2,0}, {69,70,0}, {76,96,0}, {90,94,0} } } } },
+	{ 'd', 104, 2, { { 8, { {68,20,0}, {50,2,0}, {24,10,0}, {8,46,0}, {14,84,0}, {34,99,0}, {56,84,0}, {68,56,0} } },
+		{ 5, { {64,-50,0}, {70,-24,0}, {69,70,0}, {76,96,0}, {90,94,0} } } } },
+	{ 'h', 106, 2, { { 3, { {2,-50,0}, {11,-24,0}, {12,100,0} } },
+		{ 6, { {12,40,0}, {34,8,0}, {58,6,0}, {69,32,0}, {70,76,0}, {86,96,0} } } } }
+};
+
+/* the o in every name is his eye */
+void name_eye(float x, float y, float size)
+{
+	point points[30];
+	int i, k, n;
+
 	for (i = 0; i < 40; i++)
 	{
 		float turn = i * 0.15707963f;
@@ -757,7 +766,7 @@ static void write_name(float x, float y, float size)
 	for (k = 0; k < 2; k++)
 	{
 		n = outline(k ? lid : eye, 6, 5, points);
-		for (i = 0; (int)i < n; i++)
+		for (i = 0; i < n; i++)
 			shape_point(x + (48 + points[i].x * 1.42f) * size, y + (54 + points[i].y * 1.75f) * size);
 		shape_fill(k ? FOAM : INK);
 		if (!k)
@@ -768,18 +777,125 @@ static void write_name(float x, float y, float size)
 	}
 }
 
+/* the last leg of the m does not fit in its stroke: it goes on by itself */
+static void write_name(float x, float y, float size, const char *name)
+{
+	static const stroke leg[] = { {120,34,0}, {121,76,0}, {136,96,0} };
+	unsigned i;
+	int k;
+
+	for (; *name; name++)
+		for (i = 0; i < sizeof(letters) / sizeof(letters[0]); i++)
+			if (letters[i].letter == *name)
+			{
+				for (k = 0; k < letters[i].count; k++)
+					pen(x, y, size, letters[i].strokes[k].points, letters[i].strokes[k].count);
+				if (*name == 'm')
+					pen(x, y, size, leg, 3);
+				if (*name == 'o')
+					name_eye(x, y, size);
+				x += letters[i].wide * size;
+			}
+}
+
+/* a star with four points, the light in both of the pictures */
+static void star(float x, float y, float size, uint32_t color)
+{
+	int i;
+
+	for (i = 0; i < 8; i++)
+		shape_point(x + cosf(i * 0.7853982f) * size * (i & 1 ? 0.3f : 1), y + sinf(i * 0.7853982f) * size * (i & 1 ? 0.3f : 1));
+	shape_fill(color);
+}
+
+static void four(float x, float y, float size, uint32_t color, float ax, float ay, float bx, float by, float cx, float cy, float dx, float dy)
+{
+	shape_point(x + ax * size, y + ay * size);
+	shape_point(x + bx * size, y + by * size);
+	shape_point(x + cx * size, y + cy * size);
+	shape_point(x + dx * size, y + dy * size);
+	shape_fill(color);
+}
+
+/* nomad: his tent in the dunes, and the eye is the moon. All of it in 256 x 256 */
+void emblem_nomad(float x, float y, float size)
+{
+	static const corner dune[2][7] =
+	{
+		{ {-20,196,0}, {40,176,0}, {110,190,0}, {190,164,0}, {276,186,0}, {276,300,1}, {-20,300,1} },
+		{ {-20,222,0}, {60,206,0}, {150,226,0}, {220,204,0}, {276,214,0}, {276,300,1}, {-20,300,1} }
+	};
+	point points[56];
+	int i, k, n;
+
+	name_eye(x + 126 * size, y + 22 * size, 0.86f * size);
+	star(x + 46 * size, y + 46 * size, 9 * size, FOAM);
+	star(x + 84 * size, y + 92 * size, 6 * size, FOAM);
+	star(x + 30 * size, y + 112 * size, 5 * size, FOAM);
+	for (k = 0; k < 2; k++)
+	{
+		if (k)
+		{
+			/* dark side, light side, the way in, the two poles */
+			four(x, y, size, FOAM_SHADE, 112, 118, 214, 218, 126, 226, 112, 118);
+			four(x, y, size, FOAM, 112, 118, 126, 226, 26, 214, 112, 118);
+			four(x, y, size, INK, 112, 130, 104, 224, 70, 219, 112, 130);
+			four(x, y, size, INK, 109, 122, 122, 98, 126, 100, 114, 122);
+			four(x, y, size, INK, 110, 122, 100, 98, 104, 96, 115, 120);
+		}
+		n = outline(dune[k], 7, 7, points);
+		for (i = 0; i < n; i++)
+			shape_point(x + points[i].x * size, y + points[i].y * size);
+		shape_fill(k ? BAND : INSET);
+	}
+}
+
+/* pharos: the lighthouse, and the eye is the lamp */
+void emblem_pharos(float x, float y, float size, float turn)
+{
+	int i, k;
+
+	/* two beams, they open and close like they go round */
+	for (k = 0; k < 2; k++)
+	{
+		float way = k ? 1 : -1, wide = 26 + 14 * cosf(turn);
+
+		shape_point(x + 128 * size, y + 76 * size);
+		shape_point(x + (128 + way * 190) * size, y + (76 - wide - 16 * way * sinf(turn)) * size);
+		shape_point(x + (128 + way * 190) * size, y + (76 + wide - 16 * way * sinf(turn)) * size);
+		shape_fill(mix(SHEET, AMBER, 0.42f));
+	}
+	/* the tower: three steps, like the real one had, each with a dark side */
+	four(x, y, size, FOAM, 104, 118, 152, 118, 156, 156, 100, 156);
+	four(x, y, size, FOAM, 90, 156, 166, 156, 178, 226, 78, 226);
+	four(x, y, size, FOAM_SHADE, 134, 118, 152, 118, 156, 156, 136, 156);
+	four(x, y, size, FOAM_SHADE, 138, 156, 166, 156, 178, 226, 142, 226);
+	four(x, y, size, INK, 84, 150, 172, 150, 172, 158, 84, 158);
+	four(x, y, size, INK, 96, 114, 160, 114, 160, 121, 96, 121);
+	four(x, y, size, INK, 118, 190, 138, 190, 138, 226, 118, 226);
+	name_eye(x + 86 * size, y + 34 * size, 0.84f * size);
+	/* the sea */
+	shape_point(x - 80 * size, y + 340 * size);
+	for (i = 0; i <= 26; i++)
+		shape_point(x + (-80 + i * 16) * size, y + (220 + 5 * sinf(i * 1.1f + turn)) * size);
+	shape_point(x + 336 * size, y + 340 * size);
+	shape_fill(BAND);
+}
+
 /* it never changes: drawn once, four times as big, and kept */
 enum { NAME_LEFT = 40, NAME_TOP = 26, NAME_WIDE = 302, NAME_HIGH = 104, TIMES = 4 };
 static uint32_t name[NAME_HIGH][NAME_WIDE];
+static int name_high = NAME_HIGH;
 
-void wordmark_make(void)
+void wordmark_make(const char *words, float size)
 {
 	int at, x, y, i, k;
 
+	name_high = (int)(NAME_HIGH * size / 0.44f);
 	for (at = 0; at < NAME_WIDE; at += WIDTH / TIMES)
 	{
 		rectangle(0, 0, WIDTH, HEIGHT, SHEET);
-		write_name((56 - NAME_LEFT - at) * TIMES, (102 - 44 - NAME_TOP) * TIMES, 0.44f * TIMES);
+		write_name((16 * size / 0.44f - at) * TIMES, 32 * size / 0.44f * TIMES, size * TIMES, words);
 		for (y = 0; y < NAME_HIGH; y++)
 			for (x = at; x < NAME_WIDE && x < at + WIDTH / TIMES; x++)
 			{
@@ -799,10 +915,10 @@ void wordmark_make(void)
 	}
 }
 
-void wordmark(void)
+void wordmark(int left, int top)
 {
 	int y;
 
-	for (y = 0; y < NAME_HIGH; y++)
-		memcpy(&canvas[NAME_TOP + y][NAME_LEFT], name[y], sizeof(name[0]));
+	for (y = 0; y < name_high; y++)
+		memcpy(&canvas[top + y][left], name[y], sizeof(name[0]));
 }

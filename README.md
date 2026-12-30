@@ -13,6 +13,15 @@ when it starts w the cable in it looks at every games own repo on github for a n
 
 a game can ask him too: timesplitters dx says when theres a new build, u hit update in there, proteus gets it n starts the game again. hows that work: [docs/FORMAT.md](docs/FORMAT.md)
 
+## the two of em
+
+| | who its for |
+|---|---|
+| **nomad** | u like the dash u got. he pitches his tent next to it n takes care of ur games. thats the one in the releases, the zip n the update are still called proteus |
+| **pharos** | u want a whole dash. the lighthouse, it shows u everything on the drives w the art. early, build it urself: [pharos/](pharos/README.md) |
+
+same eye, same family
+
 ## games in it
 
 | game | what u get | ur copy |
@@ -68,10 +77,13 @@ proteus was the old man of the sea in the odyssey. he knew everything but u had 
 ## try it
 
 ```
-./build.sh            out/launcher, copy that folder to E:\Apps n call it Proteus
+./build.sh            out/launcher, thats nomad. copy that folder to E:\Apps n call it Proteus
+./build.sh pharos     out/pharos, the dash
 ./build.sh test       out/ProteusTest.iso, has two fake games in it, good for xemu
 python3 test/test.py  the tests, needs linux n gcc
 ```
+
+builds r made at home, not by github. set `NXDK_DIR` to ur [nxdk](https://github.com/XboxDev/nxdk) n it uses that (on windows run it in msys2), without it it wants docker
 
 `./release.sh` packs the zip w the games in it, straight from their own releases
 

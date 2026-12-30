@@ -144,8 +144,8 @@ static void scroller(void)
 {
 	static const char *const words[] =
 	{
-		"PROTEUS, the old man of the sea.   ",
-		"he turns into a lion, a serpent, a leopard, a boar, water and a tree. hold on n he tells u the truth.          ",
+		"PROTEUS NOMAD. he lives next to whatever dash u got.   ",
+		"proteus is the old man of the sea, he turns into a lion, a serpent, a leopard, a boar, water and a tree. hold on n he tells u the truth.          ",
 		"your original is always kept, switch back whenever u want.          ",
 		"the tune is the song of seikilos, carved in stone near ephesus some 1900 years ago. oldest whole song there is.          ",
 		"thanks to nrgst183, team resurgent, xboxdev + everybody still making stuff for this box.          "
@@ -177,8 +177,8 @@ static void scroller(void)
 
 static void finish(const button *list, int count)
 {
-	wordmark();
-	text_right(330, 50, FACE_KEY, AMBER, v->version);
+	wordmark(40, 26);
+	text_right(330, 122, FACE_KEY, AMBER, v->version);
 	buttons(list, count);
 	scroller();
 }
@@ -961,7 +961,7 @@ void screen_draw(const view *what, uint32_t now)
 	static int made;
 
 	if (!made)
-		wordmark_make();
+		wordmark_make("nomad", 0.44f);
 	made = 1;
 	v = what;
 	clock_now = now;
