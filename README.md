@@ -17,8 +17,8 @@ a game can ask him too: timesplitters dx says when theres a new build, u hit upd
 
 | | who its for |
 |---|---|
-| **nomad** | u like the dash u got. he pitches his tent next to it n takes care of ur games. thats the one in the releases, the zip n the update are still called proteus |
-| **pharos** | u want a whole dash. the lighthouse, it shows u everything on the drives w the art. early, build it urself: [pharos/](pharos/README.md) |
+| **nomad** | u like the dash u got. he pitches his tent next to it n takes care of ur games. its zip n the update are still called `Proteus` |
+| **pharos** | u want a whole dash. the lighthouse, it shows u everything on the drives w the art. early, `Pharos` zip in the releases: [pharos/](pharos/README.md) |
 
 same eye, same family
 
@@ -89,7 +89,7 @@ python3 test/test.py  the tests, needs linux n gcc
 
 builds r made at home, not by github. set `NXDK_DIR` to ur [nxdk](https://github.com/XboxDev/nxdk) n it uses that (on windows run it in msys2), without it it wants docker
 
-`./release.sh` packs the zip w the games in it, straight from their own releases
+`./release.sh` packs both zips w the games in em, straight from their own releases
 
 building needs docker (or ur own [nxdk](https://github.com/XboxDev/nxdk), then just `make`)
 
@@ -103,6 +103,7 @@ put that n a small `recomp.ini` in `recomps/yourgame/`, done. [docs/FORMAT.md](d
 
 ## what dont work
 
+- no network? it uses the network settings from the ms dashboard, not the ones from unleashx n friends. an ip by hand in there that dont fit the network ur on (like when ur laptop shares its wifi) gets skipped since 0.9.6, it asks for one then. says no internet? it shows the ip n the router it has, tell me those
 - games still on a disc, they gotta be on the hard drive
 - the updates come over https from the repo thats in the `recomp.ini`, n thats all that says theyre good. so only get the launcher from somewhere u trust, n only add repos u trust
 

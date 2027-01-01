@@ -5,6 +5,7 @@ LINKING.md. The same thread asks the store for newer versions, once when the
 launcher starts: without a cable or an answer nobody hears about that. */
 
 #include "linking.h"
+#include "address.h"
 #include "card.h"
 #include "fetch.h"
 #include "files.h"
@@ -16,7 +17,6 @@ launcher starts: without a cable or an answer nobody hears about that. */
 #include "online/platform_nxdk.h"
 
 #include <nvnetdrv.h>
-#include <nxdk/net.h>
 #include <stdio.h>
 #include <string.h>
 #include <windows.h>
@@ -156,7 +156,7 @@ void linking_no_cable(void)
 /* why there is none, or 0. "" when it had to stop */
 static const char *start_net(void)
 {
-	int error, i;
+	int i;
 
 	if (monitor_there())
 	{
@@ -170,8 +170,7 @@ static const char *start_net(void)
 	}
 	if (!net_running)
 	{
-		error = nxNetInit(NULL);
-		if (error == -1)
+		if (!address_start())
 		{
 			trouble("no network: it did not start");
 			return "no network: it did not start";
@@ -180,18 +179,24 @@ static const char *start_net(void)
 		nxdk_random_start();
 	}
 	/* (no address yet: the cable may only just have gone in) */
-	for (i = 0; ip4_addr_isany_val(*netif_ip4_addr(g_pnetif)); i++)
+	for (i = 0; !address_there(); i++)
 	{
 		if (rest(100))
 			return "";
 		if (i == 30 || i == 60)
 			card_again(i == 60);
-		if (i == 120)
+		/* (a laptop that shares its wifi can take its time) */
+		if (i == 100 || i == 160 || i == 220)
+			address_ask();
+		if (i == 270)
 		{
 			trouble("no network: the router gave no address");
 			return "no network: the router gave no address";
 		}
 	}
+	address_check(&stop);
+	if (stop)
+		return "";
 	/* ("no internet" stays till a name is found) */
 	EnterCriticalSection(&lock);
 	if (!strncmp(now.trouble, "no network", 10))
@@ -275,6 +280,7 @@ static const char *link_up(link_try *link, link_account *account)
 static void ask_newest(void)
 {
 	static char answer[sizeof(newest)];
+	char words[80], address[64];
 	np_address store;
 
 	if (start_net() || stop)
@@ -282,7 +288,11 @@ static void ask_newest(void)
 	if (!nxdk_find(LINK_HOST, 80, &store))
 	{
 		if (!stop)
-			trouble("no internet: the router is there, the rest is not");
+		{
+			address_words(address, sizeof(address));
+			snprintf(words, sizeof(words), "no internet. ip %s", address);
+			trouble(words);
+		}
 		return;
 	}
 	trouble("");

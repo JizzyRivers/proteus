@@ -19,7 +19,7 @@ typedef struct linking_state
 	int step;
 	char user[64], code[8], words[80];
 	char name[40], key[5];		/* what this Xbox is called, and its key's name on the website: "" if none */
-	char trouble[60];		/* why there is no network, "" while there is one or nobody has looked */
+	char trouble[80];		/* why there is no network, "" while there is one or nobody has looked */
 } linking_state;
 
 /* reads who it is linked to, from E: */

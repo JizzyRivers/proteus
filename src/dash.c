@@ -6,6 +6,7 @@ starts it. pharos.c has what it looks like, library.c what there is.
 Three threads: this one takes the buttons and paints, one goes over the drives,
 and one gets the picture of the picked game, so neither ever holds up the list. */
 
+#include "address.h"
 #include "draw.h"
 #include "emulator.h"
 #include "pharos.h"
@@ -162,7 +163,8 @@ extern struct netif *g_pnetif;
 enum { CABLE = 1, TOO_HOT = 75 };
 static char ftp_drives[DRIVES + 2];
 static volatile int net_there, net_started;
-static volatile int going, watcher_out, card_busy;	/* quiet() */
+static volatile long going;	/* quiet() */
+static volatile int watcher_out, card_busy;
 static int files_came;
 static volatile int skin_changed, got_hot;
 static uint32_t skin_stamp;
@@ -192,7 +194,7 @@ static int watcher(void *unused)
 	uint64_t all, left;
 	MM_STATISTICS memory;
 	ftp_state people;
-	int i, count, cpu, board, turn = 0, asked = 0, serving = 0, timed = 0, lost = 0;
+	int i, count, cpu, board, turn = 0, asked = 0, checked = 0, serving = 0, timed = 0, lost = 0;
 
 	(void)unused;
 	wait_for_drives();
@@ -212,17 +214,23 @@ static int watcher(void *unused)
 		{
 			if (!(PhyGetLinkState(TRUE) & CABLE))
 			{
-				net_there = 0;
+				net_there = checked = 0;
 				now.trouble = "the cable is not in";
 			}
 			else if (!asked)
 			{
 				now.trouble = "asking the router";
 				/* (when that does not answer it goes on asking by itself) */
-				net_started = nxNetInit(NULL) != -1;
+				net_started = address_start();
 				asked = 1;
 			}
-			else if (!(net_there = g_pnetif && !ip4_addr_isany_val(*netif_ip4_addr(g_pnetif))))
+			else if (net_started && !checked && address_there())
+			{
+				/* (an address by hand that is for another network) */
+				address_check(&going);
+				checked = 1;
+			}
+			else if (!(net_there = address_there()))
 			{
 				/* (every 6 seconds, n every third time the cable gets a new start) */
 				now.trouble = "the router does not answer";
@@ -233,6 +241,8 @@ static int watcher(void *unused)
 					card_words(words, sizeof(words));
 					trail(START_FILE, words);
 					card_again(lost % 36 == 0);
+					if (lost % 24 == 0)
+						address_ask();
 				}
 			}
 			else
@@ -742,7 +752,9 @@ static void quiet(void)
 	if (net_started)
 		nvnetdrv_stop();
 	net_started = net_there = 0;
-	trail(LEAVE_FILE, "the network is off, now it goes");
+	/* (halo did not see the controller on a real one) */
+	pads_stop();
+	trail(LEAVE_FILE, "the network n the pads r off, now it goes");
 	/* (what a drive still has to write) */
 	Sleep(200);
 }

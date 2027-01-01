@@ -1,7 +1,7 @@
 #!/bin/sh
-# Makes out/Proteus-<version>.zip: the launcher with the recomps that are ok to
-# share. Nothing gets published, that is up to u. Every proteus gets it by itself then:
-# the release has to be v<version> with this zip in it, called like it is.
+# Makes out/Proteus-<version>.zip (nomad) n out/Pharos-<its version>.zip: both with the recomps
+# that are ok to share. Nothing gets published, that is up to u. Every proteus gets it by itself then:
+# the release has to be v<version> with this zip in it, called like it is. The one of pharos goes in the same release.
 #   ./release.sh [folder of another recomp, with its recomp.ini] ...
 set -e
 cd "$(dirname "$0")"
@@ -9,9 +9,11 @@ tsfp=https://github.com/JizzyRivers/timesplitters-dx
 bfdx=https://github.com/JizzyRivers/brute-force-dx
 gddx=https://github.com/JizzyRivers/gauntlet-dx
 hldx=https://github.com/JizzyRivers/halo-dx
-version=$(sed -n 's/^#define VERSION "\(.*\)"/\1/p' src/main.c)
+version=$(sed -n 's/^#define VERSION "\([0-9]*\..*\)"/\1/p' src/main.c)
+pharos=$(sed -n 's/^#define VERSION "\(.*\)"/\1/p' src/dash.c)
 
 ./build.sh >/dev/null
+./build.sh pharos >/dev/null
 mkdir -p out/downloads/tsfp out/downloads/bfdx out/downloads/gddx out/downloads/hldx
 get() {
   [ -f "out/downloads/$1" ] || curl -fsSL -o "out/downloads/$1" "$3"
@@ -29,13 +31,13 @@ get gddx/NOTICE.md 70d4d7fe81566f53988c20d99f6b939387ddcc656c5344b796d649f73f390
 get hldx/us.rcp 8d6e13551b26a375eae66c1d5ca0d4c5923137f92c780334d79b562cc069b3a9 "$hldx/releases/download/build-1/us.rcp"
 get hldx/recomp.ini c2076c6fb864247c5b9ad18e1493dbd4512a9ac2b44dd44f54cf71dca8d45492 "$hldx/releases/download/build-1/recomp.ini"
 get hldx/NOTICE.md ffb77183c12dd41bd52bb46bacea2bbcb977145359a08181f48788e407ff5e59 "$hldx/raw/build-1/NOTICE.md"
-python3 - "$version" "$@" <<'PY'
+python3 - "$version" "$pharos" "$@" <<'PY'
 import hashlib
 import sys
 import zipfile
 from pathlib import Path
 
-version, *others = sys.argv[1:]
+version, pharos, *others = sys.argv[1:]
 files = {'default.xbe': Path('out/launcher/default.xbe').read_bytes(),
          'default.tbn': Path('default.tbn').read_bytes(),       # (the picture that dashboards show)
          'LICENSE.txt': b'\n\n'.join(Path(one).read_bytes() for one in
@@ -57,14 +59,21 @@ for path, data in files.items():        # what the launcher would refuse
                 sys.exit(f'{path}: that is not the xbe it says')
     if any(len(name) > 42 for name in path.split('/')):
         sys.exit(f'{path}: too long a name for the console')
-name = f'out/Proteus-{version}.zip'
-# (no folder around it: the store's xbox app puts it in one, by hand u make "Proteus")
-with zipfile.ZipFile(name, 'w', zipfile.ZIP_DEFLATED) as out:
-    folders = {'/'.join(path.split('/')[:i]) + '/' for path in files for i in range(1, path.count('/') + 1)}
-    for folder in sorted(folders):
-        out.writestr(folder, b'')
-    for path, data in sorted(files.items()):
-        out.writestr(path, data)
-        print(f'{len(data):>9,}  {path}')
-print(name)
+# (no folder around it: the store's xbox app puts it in one, by hand u make "Proteus" or "Pharos")
+def pack(name, files):
+    with zipfile.ZipFile(name, 'w', zipfile.ZIP_DEFLATED) as out:
+        folders = {'/'.join(path.split('/')[:i]) + '/' for path in files for i in range(1, path.count('/') + 1)}
+        for folder in sorted(folders):
+            out.writestr(folder, b'')
+        for path, data in sorted(files.items()):
+            out.writestr(path, data)
+            print(f'{len(data):>9,}  {path}')
+    print(name)
+
+pack(f'out/Proteus-{version}.zip', files)
+skins = Path('out/pharos/skins')
+pack(f'out/Pharos-{pharos}.zip', {**files,
+    'default.xbe': Path('out/pharos/default.xbe').read_bytes(),
+    'default.tbn': Path('out/pharos/default.tbn').read_bytes(),
+    **{f'skins/{one.relative_to(skins).as_posix()}': one.read_bytes() for one in skins.rglob('*') if one.is_file()}})
 PY

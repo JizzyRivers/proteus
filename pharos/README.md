@@ -2,7 +2,7 @@
 
 proteus as a whole dash. the lighthouse, it shows u everything thats on the island. the normal proteus (nomad, for people who like the dash they got) is one folder up
 
-**super early.** it aint in any release. it starts like any other app, keep ur own dash as the one the xbox boots into
+**super early.** its the `Pharos` zip in the [releases](https://github.com/JizzyRivers/proteus/releases), everything in it goes in a folder like `E:\Apps\Pharos`. it starts like any other app, keep ur own dash as the one the xbox boots into. it dont update itself yet
 
 **known problem:** once, after a restart on a real xbox, it came back w no network n i dont know why yet. it tries to fix that by itself now, but it hasnt happened again so thats not proven. if u see it turn the xbox off n on n tell me. the error 21 when u restarted right after it looked for new things should be fixed: 14 restarts in a row at the worst moment n all of em came back
 
