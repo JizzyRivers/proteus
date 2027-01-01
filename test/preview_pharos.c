@@ -196,6 +196,14 @@ int main(int count, char **words)
 
 		v.menu = rows, v.menu_rows = 11, v.menu_row = 2, v.menu_title = "settings";
 		shot(&v, "menu");
+		{
+			static const pharos_row back[] = { { "look for new things", 0, "goes over all the drives again" }, { "files", 0, "copy, move, delete, rename" }, { "settings", 0, "skins, ftp, fan, light, clock" },
+				{ "harbor", "ALongNameOf20Letters", "friends, records n game nights" }, { "u pick one", 0, "goes to any game on this shelf" }, { "start the disc", 0, 0 }, { "restart the xbox", 0, 0 }, { "turn it off", 0, 0 } };
+
+			v.menu = back, v.menu_rows = 8, v.menu_row = 3, v.menu_title = "back room";
+			shot(&v, "back_room");
+			v.menu = rows, v.menu_rows = 11, v.menu_row = 2, v.menu_title = "settings";
+		}
 		v.ask = "clear the caches?", v.ask_words = "games make them again when they need them. saves stay";
 		shot(&v, "ask");
 		v.ask = 0, v.menu = 0;

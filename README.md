@@ -66,9 +66,9 @@ patches n custom versions go together, whichever u put in first: the dx one is a
 
 do that before u run [xcat](https://consolemods.org/xcat). it sends in files it doesnt know, n a patched game is one it doesnt know. it cant tell a patched one from a rare one, so dont make the archive people sort that out
 
-## ur account
+## harbor, ur account
 
-press the **white** button n then A, it shows 6 letters. type em in at [xboxhomebrew.store/account](https://xboxhomebrew.store/account/) n maps u send in from a game are under ur name. once, for every game that has it. u dont need one to play. wat it does: [LINKING.md](https://github.com/JizzyRivers/xboxgames-online/blob/main/LINKING.md)
+[harbor](https://harbor.xboxhomebrew.store) is the online side: friends, records, achievements n game nights. press the **white** button n then A, it shows 6 letters. type em in at [xboxhomebrew.store/account](https://xboxhomebrew.store/account/) n ur friends, records n the maps u send in are under ur name. once, for every game that has it. u dont need one to play. wat it does: [LINKING.md](https://github.com/JizzyRivers/xboxgames-online/blob/main/LINKING.md)
 
 ## the look n the tune
 

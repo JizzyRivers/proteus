@@ -13,9 +13,12 @@ and one gets the picture of the picked game, so neither ever holds up the list. 
 #include "proteus.h"
 #include "card.h"
 #include "console.h"
+#include "files.h"
 #include "ftp.h"
 #include "manager.h"
 #include "mods.h"
+#include "online/link.h"
+#include "online/monocypher/monocypher.h"
 #include "pads.h"
 #include "remote.h"
 #include "settings.h"
@@ -1250,7 +1253,7 @@ static void next_skin(int way)
 /* ---------- the menus. What each line says is made again after every button */
 
 enum { MENU_MAIN, MENU_SETTINGS, MENU_FILES, MENU_GAME, MENU_MODS };
-enum { MAIN_LOOK, MAIN_FILES, MAIN_SETTINGS, MAIN_RANDOM, MAIN_DISC, MAIN_RESTART, MAIN_OFF, MAIN_ROWS };
+enum { MAIN_LOOK, MAIN_FILES, MAIN_SETTINGS, MAIN_HARBOR, MAIN_RANDOM, MAIN_DISC, MAIN_RESTART, MAIN_OFF, MAIN_ROWS };
 enum { SET_SKIN, SET_SAVER, SET_FTP, SET_PASSWORD, SET_LOCK, SET_CLOCK, SET_ZONE, SET_FAN, SET_LIGHT, SET_EEPROM, SET_CACHES, SET_ROWS };
 enum { FILE_PUT, FILE_COPY, FILE_MOVE, FILE_RENAME, FILE_FOLDER, FILE_DELETE, FILE_ALL, FILE_START, FILE_STOP, FILE_LEAVE, FILE_ROWS };
 enum { GAME_START, GAME_MODS, GAME_FAVOURITE, GAME_ART, GAME_FILES, GAME_SAVES, GAME_ROWS };
@@ -1310,6 +1313,38 @@ static void fill_mods(void)
 	now.menu_rows = k;
 }
 
+/* whose Xbox it is on Harbor, "" if nobody's. Nomad links it, and every program reads the same file */
+static char harbor_name[32];
+
+static void look_harbor(void)
+{
+	link_account account;
+	char text[256];
+	const char *from;
+	uint32_t size;
+	int i = 0;
+	file in;
+
+	harbor_name[0] = 0;
+	if (!drives_ready || !(in = file_open(LINK_FILE)))
+		return;
+	size = file_size(in);
+	if (size >= sizeof(text))
+		size = sizeof(text) - 1;
+	text[size] = 0;
+	if (file_read(in, text, size) && link_read(&account, text))
+	{
+		/* (the font has ASCII only: one ? for each letter that is something else) */
+		for (from = account.user[0] ? account.user : account.id; *from && i < (int)sizeof(harbor_name) - 1; from++)
+			if ((*from & 0xC0) != 0x80)
+				harbor_name[i++] = *from & 0x80 ? '?' : *from;
+		harbor_name[i] = 0;
+		crypto_wipe(&account, sizeof(account));
+	}
+	file_close(in);
+	crypto_wipe(text, sizeof(text));
+}
+
 static void fill_menu(void)
 {
 	static char saver_words[12], fan_words[12], zone_words[12], put_words[60];
@@ -1329,6 +1364,7 @@ static void fill_menu(void)
 		rows[MAIN_LOOK] = (pharos_row){ "look for new things", 0, "goes over all the drives again" };
 		rows[MAIN_FILES] = (pharos_row){ "files", 0, "copy, move, delete, rename" };
 		rows[MAIN_SETTINGS] = (pharos_row){ "settings", 0, "skins, ftp, fan, light, clock" };
+		rows[MAIN_HARBOR] = (pharos_row){ "harbor", harbor_name[0] ? harbor_name : "not linked", "friends, records n game nights" };
 		rows[MAIN_RANDOM] = (pharos_row){ "u pick one", 0, "goes to any game on this shelf" };
 		rows[MAIN_DISC] = (pharos_row){ "start the disc", 0, 0 };
 		rows[MAIN_RESTART] = (pharos_row){ "restart the xbox", 0, "back to the dash it starts with" };
@@ -1383,6 +1419,8 @@ static void open_menu(int which)
 {
 	menu_which = which;
 	now.menu_row = 0;
+	if (which == MENU_MAIN)
+		look_harbor();
 	fill_menu();
 }
 
@@ -1722,6 +1760,9 @@ static void do_main(void)
 	case MAIN_LOOK: now.menu = 0; look(); break;
 	case MAIN_FILES: now.menu = 0; show_files("", 0); break;
 	case MAIN_SETTINGS: open_menu(MENU_SETTINGS); break;
+	case MAIN_HARBOR:
+		notice(harbor_name[0] ? "its all on harbor.xboxhomebrew.store" : "link it in nomad, the white button");
+		break;
 	case MAIN_RANDOM:
 		now.menu = 0;
 		if (here->shown_count)

@@ -156,7 +156,7 @@ int main(int count, char **words)
 	v.screen = ACCOUNT, v.outcome = NOTHING;
 	shot(&v, "account", 1000);
 	v.link.step = LINKING_BUSY;
-	snprintf(v.link.words, sizeof(v.link.words), "asking the store for a code");
+	snprintf(v.link.words, sizeof(v.link.words), "asking harbor for a code");
 	shot(&v, "account_busy", 1000);
 	v.link.step = LINKING_CODE;
 	snprintf(v.link.code, sizeof(v.link.code), "WMWQGM");

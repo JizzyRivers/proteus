@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: BSD-2-Clause OR CC0-1.0
 
-LINKING.H: links this Xbox to its owner's account on xboxhomebrew.store. It
-does its work in a thread of its own; main.c draws what it says here. */
+LINKING.H: links this Xbox to its owner's account on Harbor, the
+online side of xboxhomebrew.store. It does its work in a thread of its own; main.c draws what it says here. */
 
 #ifndef LINKING_H
 #define LINKING_H

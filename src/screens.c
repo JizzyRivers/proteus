@@ -331,7 +331,7 @@ static void draw_looking(void)
 
 static void draw_none(void)
 {
-	static const button list[] = { { "A", "again" }, { "X", "images" }, { "BLACK", "patches" }, { "WHITE", "account" } };
+	static const button list[] = { { "A", "again" }, { "X", "images" }, { "BLACK", "patches" }, { "WHITE", "harbor" } };
 	const proteus *shape = him(TREE);
 	int i;
 
@@ -373,7 +373,7 @@ static void bad_ones(int y)
 	text_fit(LEFT, y, ROOM, FACE_TEXT, 3, AMBER, line);
 }
 
-static const button home_buttons[] = { { "A", "open" }, { "X", "search" }, { "BLACK", "patches" }, { "WHITE", "account" } };
+static const button home_buttons[] = { { "A", "open" }, { "X", "search" }, { "BLACK", "patches" }, { "WHITE", "harbor" } };
 
 /* the version there is here, and the one that is out */
 static void version_words(char *line, int size, const char *before, const recomp *mine)
@@ -654,7 +654,7 @@ static void draw_account(void)
 	beard(shape);
 	if (linked)
 		hands(shape, 1, 8, -26);
-	text(LEFT, 150, FACE_NAME, FOAM, "xboxhomebrew account");
+	text(LEFT, 150, FACE_NAME, FOAM, "harbor");
 	rule(352);
 	if (waiting)
 	{
@@ -686,16 +686,16 @@ static void draw_account(void)
 	{
 		text_fit(LEFT, 196, ROOM, FACE_BIG, 1, AMBER, "linked");
 		text_fit(LEFT, 226, ROOM, FACE_NAME, 4, FOAM, link->user);
-		text_fit(LEFT, 262, ROOM, FACE_TEXT, 3, FOAM, "maps you send in from a game");
-		text_fit(LEFT, 284, ROOM, FACE_TEXT, 3, FOAM, "are under your name now");
+		text_fit(LEFT, 262, ROOM, FACE_TEXT, 3, FOAM, "your friends, records n maps are on");
+		text_fit(LEFT, 284, ROOM, FACE_TEXT, 3, FOAM, "harbor.xboxhomebrew.store");
 		snprintf(line, sizeof(line), "key %s%s%s", link->key, link->name[0] ? ", " : "", link->name);
 		text_fit(LEFT, 326, ROOM, FACE_QUIET, 3, AMBER, line);
 	}
 	else
 	{
 		text_fit(LEFT, 196, ROOM, FACE_BIG, 1, AMBER, "not linked yet");
-		text_fit(LEFT, 226, ROOM, FACE_TEXT, 3, FOAM, "link this xbox, then maps you send in");
-		text_fit(LEFT, 248, ROOM, FACE_TEXT, 3, FOAM, "from a game are under your name.");
+		text_fit(LEFT, 226, ROOM, FACE_TEXT, 3, FOAM, "link this xbox, then your friends,");
+		text_fit(LEFT, 248, ROOM, FACE_TEXT, 3, FOAM, "records n maps are under your name.");
 		text_fit(LEFT, 270, ROOM, FACE_TEXT, 3, FOAM, "once, for every game that has it");
 	}
 	if (link->user[0] && !linked)

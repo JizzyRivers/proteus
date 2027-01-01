@@ -238,16 +238,16 @@ static const char *link_up(link_try *link, link_account *account)
 		return wrong;
 	if (stop)
 		return 0;
-	say(LINKING_BUSY, "asking the store for a code");
+	say(LINKING_BUSY, "asking harbor for a code");
 	if (!nxdk_find(LINK_HOST, 80, &store))
-		return "could not find the store. is there internet?";
+		return "could not find harbor. is there internet?";
 	nxdk_random(NULL, random, sizeof(random));
 	own_name(name, sizeof(name));
 	link_ask(link, random, key, name[0] ? name : "Xbox", answer, sizeof(answer));
 	if (!http_ask(store.ip, store.port, LINK_HOST, LINK_START, answer, answer, sizeof(answer)))
-		return "the store does not answer. try again later";
+		return "harbor does not answer. try again later";
 	if (!link_answer(link, answer))
-		return link_error(answer) ? link_error(answer) : "that was not the store. nothing was linked";
+		return link_error(answer) ? link_error(answer) : "that was not harbor. nothing was linked";
 	EnterCriticalSection(&lock);
 	strcpy(now.code, link->code);
 	now.step = LINKING_CODE;
