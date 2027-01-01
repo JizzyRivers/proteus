@@ -723,9 +723,24 @@ class Launcher(unittest.TestCase):
             self.assertEqual(self.tree(self.recomps), before)
         self.release('some/game', 'build-2', {'recomp.ini': ini, '0.rcp': second})
         # it waits till somebody takes it
-        self.assertEqual(self.update(UPDATE_LEAVE='1'), ['new 1'])
+        self.assertEqual(self.update(UPDATE_LEAVE='1'), ['new 1', 'waiting Online co-op 2'])
         self.assertEqual({name: data for name, data in self.tree(self.recomps)['test'].items() if name != 'new'}, before['test'])
         self.assertEqual(self.run_cli(**self.env)[:1], ['recomps 1 bad 0'])
+        # it is not got again the next time, and no net does not take it away
+        waits = self.tree(self.recomps)
+        for name in ('0.rcp', 'recomp.ini'):
+            for one in (self.root / 'web').rglob(f'*build-2*{name}'):
+                one.unlink()
+        self.assertEqual(self.update(UPDATE_LEAVE='1'), ['new 1', 'waiting Online co-op 2'])
+        self.web()
+        self.assertEqual(self.update(UPDATE_LEAVE='1'), ['new 1', 'waiting Online co-op 2'])
+        self.assertEqual(self.tree(self.recomps), waits)
+        # a newer one takes its place
+        self.release('some/game', 'build-3', {'recomp.ini': ini.replace(b'version = 2', b'version = 3'), '0.rcp': second})
+        self.assertEqual(self.update(UPDATE_LEAVE='1'), ['new 1', 'waiting Online co-op 3'])
+        # one that lost a file in the meantime is got again
+        (self.recomps / 'test' / 'new' / '0.rcp').unlink()
+        self.assertEqual(self.update(UPDATE_LEAVE='1'), ['new 1', 'waiting Online co-op 3'])
         self.assertEqual(self.update(), ['new 1', 'taken 1'])
         self.assertEqual(sorted(self.tree(self.recomps)['test']), ['0.rcp', 'recomp.ini'])
         self.assertRegex(self.run_cli(**self.env)[1], '^old')

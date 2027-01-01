@@ -170,6 +170,13 @@ int main(int count, char **words)
 			return 0;
 		}
 		printf("new %d\n", update_fetch(words[2], get));
+		if (getenv("UPDATE_LEAVE"))
+		{
+			char game[PATH_SIZE], name[UPDATE_NAME];
+
+			snprintf(game, sizeof(game), "%s/test", words[2]);
+			printf("waiting %s\n", update_waiting(game, name) ? name : "-");
+		}
 		if (!getenv("UPDATE_LEAVE"))
 			printf("taken %d\n", update_take(words[2]));
 		return 0;

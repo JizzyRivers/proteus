@@ -634,7 +634,7 @@ void pharos_dress(void) { wordmark_make("pharos", 0.27f); }
 
 void pharos_draw(const pharos_view *what, uint32_t now)
 {
-	static const button normal[] = { { "A", "start" }, { "Y", "art" }, { "X", "fave" }, { "BLACK", "search" }, { "WHITE", "letter" }, { "START", "more" } };
+	static const button normal[] = { { "A", "start" }, { "BACK", "mods" }, { "Y", "art" }, { "X", "fave" }, { "BLACK", "search" }, { "START", "more" } };
 	static const button emulator[] = { { "A", "open" }, { "Y", "art" }, { "X", "fave" }, { "BLACK", "search" }, { "WHITE", "letter" }, { "START", "more" } };
 	static const button inside[] = { { "A", "play" }, { "Y", "art" }, { "X", "fave" }, { "BLACK", "search" }, { "START", "emulator" }, { "B", "back" } };
 	static const button typing[] = { { "A", "type" }, { "X", "delete" }, { "Y", "Aa#" }, { "START", "done" }, { "B", "back" } };

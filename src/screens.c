@@ -155,9 +155,19 @@ static void scroller(void)
 	int i, x;
 
 	/* (news stays where it can be read) */
-	if (v->newest[0])
+	if (v->link.getting[0])
 	{
-		snprintf(line, sizeof(line), "proteus %s is out, get it where u got this one", v->newest);
+		if (v->link.got > 0)
+			snprintf(line, sizeof(line), "getting %s, %d%%. u can go on", v->link.getting, v->link.got);
+		else
+			snprintf(line, sizeof(line), "getting %s. u can go on", v->link.getting);
+		text(LEFT, 444, FACE_TEXT, AMBER, line);
+		return;
+	}
+	if (v->newest[0] && v->screen != NEWS)
+	{
+		snprintf(line, sizeof(line), v->later ? "proteus %s waits here, it asks again the next time"
+			: "proteus %s is out, get it where u got this one", v->newest);
 		text(LEFT, 444, FACE_TEXT, AMBER, line);
 		return;
 	}
@@ -922,6 +932,33 @@ static void draw_browse(void)
 	finish(list, at->inside || at->path[0] ? 3 : 2);
 }
 
+/* something came in: nothing changes before somebody says so */
+static void draw_news(void)
+{
+	static const button list[] = { { "A", "put it in" }, { "B", "later" } };
+	const proteus *shape = him(LEOPARD);
+	int i, y = 212, most = v->news_count > NEWS_NAMES ? NEWS_NAMES - 1 : v->news_count;
+	char line[40];
+
+	picture(shape, -4, 2, 0, 0);
+	beard(shape);
+	text(LEFT, 176, FACE_BIG, AMBER, "something new");
+	for (i = 0; i < most; i++, y += 24)
+		text_fit(LEFT, y, ROOM, FACE_ACTION, 4, FOAM, v->news_name[i]);
+	if (most < v->news_count)
+	{
+		snprintf(line, sizeof(line), "n %d more", v->news_count - most);
+		text(LEFT, y, FACE_TEXT, QUIET, line);
+		y += 24;
+	}
+	y += 6;
+	text_fit(LEFT, y, ROOM, FACE_TEXT, 3, FOAM, v->news == NEWS_ITSELF ? "put it in now? he starts again" : "put it in your game now? your saves");
+	text_fit(LEFT, y + 22, ROOM, FACE_TEXT, 3, FOAM, v->news == NEWS_ITSELF ? "w the new one, takes a moment" : "n the original stay how they are");
+	rule(352);
+	text_fit(LEFT, 376, ROOM, FACE_QUIET, 2, QUIET, "later: it asks again the next time");
+	finish(list, 2);
+}
+
 /* everything out of every game for a while, and in again */
 static void draw_stock(void)
 {
@@ -985,5 +1022,6 @@ void screen_draw(const view *what, uint32_t now)
 	case PICK: draw_pick(); break;
 	case BROWSE: draw_browse(); break;
 	case STOCK: draw_stock(); break;
+	case NEWS: draw_news(); break;
 	}
 }

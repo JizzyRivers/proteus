@@ -14,7 +14,7 @@ proteus as a whole dash. the lighthouse, it shows u everything thats on the isla
 - starts the game straight in the emulator, for the ones that take that (it checks). quit n ur back in pharos on that game
 - favourites, recents, search
 - its own ftp server, user n password `xbox`. every drive is a folder in there, C: is locked till u open it
-- **mods**: BACK on a game, then mods. dx versions, crystal edition, jays patches n trainers, all switches in one list, only what fits ur version. put it in n the game starts like that, all off n its ur own again. works in a folder n in a `.cci` / `.iso`. jays whole collection n newer dx builds come in over the cable. got nomad on there w patches already? it uses those. [docs/PATCHES.md](../docs/PATCHES.md)
+- **mods**: BACK on a game (its in the line at the bottom), then mods. dx versions, crystal edition, jays patches n trainers, all switches in one list, only what fits ur version. put it in n the game starts like that, all off n its ur own again. works in a folder n in a `.cci` / `.iso`. jays whole collection n newer dx builds come in over the cable. got nomad on there w patches already? it uses those. [docs/PATCHES.md](../docs/PATCHES.md)
 - **skins**: one text file n whatever pngs u want, it changes while u save it over ftp. [docs/SKINS.md](../docs/SKINS.md)
 - a file manager: copy, move, rename, delete, new folders, across drives. it never writes over something thats there
 - START is the back room: look for new things, files, u pick one, the disc, restart, turn off, n the settings: skin, screen saver, ftp, clock from the net, fan, front light, eeprom backup, clear the caches. harbor says whos xbox it is. drives, temps n the address r in there too

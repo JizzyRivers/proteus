@@ -372,10 +372,24 @@ static int write_ini(const char *path, const char *text, const char *version, co
 	return to && file_close(to) && good;
 }
 
+/* the version of a whole one that came an earlier time and nobody took yet, "" if there is none that is any use */
+static void left_over(const char *new, const char *than, char version[NEWEST_VERSION])
+{
+	char path[PATH_SIZE], *text;
+	about is;
+
+	version[0] = 0;
+	if (!put(path, sizeof(path), new, "recomp.ini") || !file_exists(path) || !(text = all_of(path, INI)))
+		return;
+	if (read_about(&is, text) && newest_newer(is.version, than) && recomp_good(new))
+		strcpy(version, is.version);
+	free(text);
+}
+
 /* 1: there is a whole new one in new */
 static int fetch_one(const char *folder, update_get get)
 {
-	char path[PATH_SIZE], new[PATH_SIZE], link[LINK], tag[60], version[NEWEST_VERSION], had[WHERE] = "";
+	char path[PATH_SIZE], new[PATH_SIZE], link[LINK], tag[60], version[NEWEST_VERSION], left[NEWEST_VERSION] = "", had[WHERE] = "";
 	char *mine, *theirs = 0, *answer = 0;
 	about *old = malloc(sizeof(*old) * 2), *is = old ? old + 1 : 0;
 	int i, good, missing;
@@ -385,13 +399,31 @@ static int fetch_one(const char *folder, update_get get)
 	missing = good && !is_there(old, folder);
 	if (good)
 	{
+		if (!missing)
+			left_over(new, old->version, left);
 		/* (half of one from the last time) */
-		throw_away(new);
+		if (!left[0])
+			throw_away(new);
 		snprintf(link, sizeof(link), "https://api.github.com/repos/%s/releases%s", old->repo,
 			old->early ? "?per_page=1" : "/latest");
 		good = folder_make(new) && put(path, sizeof(path), new, "answer.tmp") && get(link, path)
 			&& (answer = all_of(path, ANSWER)) && read_tag(answer, tag, version)
 			&& (missing || newest_newer(version, old->version));
+	}
+	/* it is here already: that one, or there is no telling if it is still the newest */
+	if (left[0] && (!good || !newest_newer(version, left)))
+	{
+		if (put(path, sizeof(path), new, "answer.tmp"))
+			file_delete(path);
+		free(old);
+		free(mine);
+		free(answer);
+		return 1;
+	}
+	if (left[0])
+	{
+		throw_away(new);
+		good = folder_make(new);
 	}
 	if (good && has_file(answer, "recomp.ini"))
 	{
@@ -498,6 +530,21 @@ int update_take(const char *folder)
 	return count;
 }
 
+int update_waiting(const char *game, char name[UPDATE_NAME])
+{
+	char in[PATH_SIZE], play[48] = "", version[NEWEST_VERSION] = "", *text, *line;
+
+	if (snprintf(in, sizeof(in), "%s%snew%srecomp.ini", game, SLASH, SLASH) >= (int)sizeof(in) || !file_exists(in)
+		|| !(text = all_of(in, INI)))
+		return 0;
+	for (line = text; line; line = strchr(line, '\n'), line = line ? line + 1 : 0)
+		if (!is_key(line, "play", play, sizeof(play)))
+			is_key(line, "version", version, sizeof(version));
+	free(text);
+	snprintf(name, UPDATE_NAME, "%s %s", play, version);
+	return 1;
+}
+
 /* ---------- the launcher itself */
 
 #define SELF_ZIP "update.zip"
@@ -550,6 +597,15 @@ int update_fetch_self(const char *folder, const char *repo, const char *name, co
 		file_delete(note);
 	}
 	return good;
+}
+
+int update_waiting_self(const char *folder, char *version, int size)
+{
+	char path[PATH_SIZE], *text = put(path, sizeof(path), folder, SELF_NOTE) ? all_of(path, 100) : 0;
+
+	snprintf(version, (size_t)size, "%s", text ? text : "");
+	free(text);
+	return version[0] != 0;
 }
 
 typedef struct { file zip; const char *folder; int xbe; } unpacking;

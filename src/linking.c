@@ -35,7 +35,7 @@ static const char *my_version;
 static volatile LONG stop;
 static char fetch_link[400], fetch_path[PATH_SIZE], fetch_words[80];
 static int fetch_next;
-static volatile int fetch_percent;
+static volatile int fetch_percent, update_percent;
 static HANDLE thread;
 
 static void say(int step, const char *words)
@@ -50,6 +50,7 @@ void linking_get(linking_state *state)
 {
 	EnterCriticalSection(&lock);
 	*state = now;
+	state->got = update_percent;
 	LeaveCriticalSection(&lock);
 }
 
@@ -381,13 +382,24 @@ static void fetch_now(void)
 /* for update.c. Whoever pressed a button goes first, it looks again the next time */
 static int get_update(const char *link, const char *path)
 {
-	static volatile int percent;
-	int busy;
+	static const char games[] = "D:\\recomps\\";
+	const char *name = strrchr(link, '/');
+	int busy, good;
 
 	EnterCriticalSection(&lock);
 	busy = stop || fetch_next || link_next;
+	update_percent = -1;
+	/* (asking what there is takes no time, and mostly there is nothing) */
+	if (!busy && strncmp(link, "https://api.", 12))
+	{
+		if (!strncmp(path, games, sizeof(games) - 1))
+			snprintf(now.getting, sizeof(now.getting), "%.*s", (int)strcspn(path + sizeof(games) - 1, "\\"), path + sizeof(games) - 1);
+		else if (name && !strncmp(name, "/Proteus-", 9) && strlen(name) > 13)
+			snprintf(now.getting, sizeof(now.getting), "proteus %.*s", (int)strlen(name) - 13, name + 9);
+	}
 	LeaveCriticalSection(&lock);
-	return !busy && !fetch_file(link, path, find_host, luck, &percent, &stop);
+	good = !busy && !fetch_file(link, path, find_host, luck, &update_percent, &stop);
+	return good;
 }
 
 static void look_for_updates(void)
@@ -400,6 +412,7 @@ static void look_for_updates(void)
 			: update_fetch("D:\\recomps", get_update) ? UPDATED_GAMES : 0;
 	EnterCriticalSection(&lock);
 	updates = what;
+	now.getting[0] = 0;
 	LeaveCriticalSection(&lock);
 }
 

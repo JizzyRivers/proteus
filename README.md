@@ -9,7 +9,7 @@ no game files in here n none get downloaded. u need ur own copy of the game, rip
 
 press **X** on a game to see whats in it n whats comin up
 
-when it starts w the cable in it looks at every games own repo on github for a newer release. is there one it gets it, checks it n builds it, ur patches n on/off stay like u had em. a newer proteus goes in the same way, from the releases in here: it swaps itself n starts again, the one u had is `default.old` next to it if u want it back. no cable? then u just play wat u got. dont want that for a game, take the `repo` line out of its `recomp.ini`
+when it starts w the cable in it looks at every games own repo on github for a newer release. is there one it gets it (the line at the bottom says so), then it asks. **A** puts it in n builds it, ur patches n on/off stay like u had em. **B** is later: nothin changes, it keeps wat it got n asks again the next time. a newer proteus goes the same way, from the releases in here: say yes n it swaps itself n starts again, the one u had is `default.old` next to it if u want it back. no cable? then u just play wat u got. dont want that for a game, take the `repo` line out of its `recomp.ini`
 
 a game can ask him too: timesplitters dx says when theres a new build, u hit update in there, proteus gets it n starts the game again. hows that work: [docs/FORMAT.md](docs/FORMAT.md)
 

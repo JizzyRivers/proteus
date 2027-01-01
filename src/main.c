@@ -544,6 +544,72 @@ static void take_updates(int what)
 	build_new_ones();
 }
 
+/* a question first. It can come up right under somebody's thumb: the buttons count a moment later */
+static DWORD news_since;
+
+static int is_in(const recomp_install *install) { return install->state == INSTALL_READY || install->state == INSTALL_OLD; }
+
+static void ask_news(int what)
+{
+	char version[RECOMP_VERSION];
+	int i;
+
+	now.news_count = 0;
+	if (what == NEWS_ITSELF)
+	{
+		update_waiting_self("D:", version, sizeof(version));
+		snprintf(now.news_name[now.news_count++], UPDATE_NAME, "proteus %s", version);
+	}
+	else if (what == NEWS_GAMES)
+	{
+		for (i = 0; i < now.found; i++)
+		{
+			char game[PATH_SIZE], name[UPDATE_NAME], *end;
+			int j;
+
+			/* (one line for two copies of a game. One that is not set up has nothing that can change) */
+			for (j = 0; j < i && (installs[j].recomp != installs[i].recomp || !is_in(&installs[j])); j++)
+				;
+			snprintf(game, sizeof(game), "%s", list[installs[i].recomp].patch[0].path);
+			if (j < i || !is_in(&installs[i]) || !(end = strrchr(game, '\\')))
+				continue;
+			*end = 0;
+			if (update_waiting(game, name) && now.news_count++ < NEWS_NAMES)
+				strcpy(now.news_name[now.news_count - 1], name);
+		}
+		/* (only for games that are not here: nobody has to hear about that) */
+		if (!now.news_count && update_take("D:\\recomps"))
+			look(0);
+	}
+	else
+		for (i = 0; i < now.found; i++)
+			if (installs[i].state == INSTALL_OLD)
+			{
+				if (now.news_count < NEWS_NAMES)
+					snprintf(now.news_name[now.news_count], UPDATE_NAME, "%s %s", list[installs[i].recomp].play, list[installs[i].recomp].version);
+				now.news_count++;
+			}
+	if (!now.news_count)
+		return;
+	now.news = what;
+	now.outcome = NOTHING;
+	now.screen = NEWS;
+	news_since = GetTickCount();
+}
+
+static void press_news(int button)
+{
+	if (GetTickCount() - news_since < 700 || (button != SDL_CONTROLLER_BUTTON_A && button != SDL_CONTROLLER_BUTTON_B))
+		return;
+	now.screen = GAMES;
+	if (button == SDL_CONTROLLER_BUTTON_B)
+		now.later |= now.news == NEWS_ITSELF;
+	else if (now.news == NEWS_BUILD)
+		build_new_ones();
+	else
+		take_updates(now.news == NEWS_ITSELF ? UPDATED_ITSELF : UPDATED_GAMES);
+}
+
 /* a game asked for this: 1 while there is something to wait for. It starts again when all is done, new or not;
 when something went wrong he stays there with it */
 static int follow_note(int asked, DWORD started, int went_wrong)
@@ -1164,6 +1230,11 @@ static void press(int button)
 		press_account(button);
 		return;
 	}
+	if (now.screen == NEWS && button != SDL_CONTROLLER_BUTTON_BACK)
+	{
+		press_news(button);
+		return;
+	}
 	if (now.screen == STOCK && button != SDL_CONTROLLER_BUTTON_BACK)
 	{
 		press_stock(button);
@@ -1333,9 +1404,14 @@ int main(void)
 	linking_look();
 	remote_start(0);
 	look(0);
-	build_new_ones();
+	/* (a game that sent somebody here was asked already) */
 	if (note.magic[0])
+	{
+		build_new_ones();
 		show_note();
+	}
+	else
+		ask_news(NEWS_BUILD);
 	asked = linking_ask_newest(VERSION);
 	started = tried = GetTickCount();
 	while (running)
@@ -1355,7 +1431,32 @@ int main(void)
 			}
 		scroll();
 		linking_get(&now.link);
+		/* (it only knows the folder. He has more in there than somebody has games: those get one name) */
+		if (now.link.getting[0] && strncmp(now.link.getting, "proteus ", 8))
+		{
+			char in[80];
+
+			snprintf(in, sizeof(in), "\\recomps\\%s\\", now.link.getting);
+			strcpy(now.link.getting, "the other recomps");
+			for (i = 0; i < now.found; i++)
+			{
+				const recomp *its = &list[installs[i].recomp];
+
+				if (strstr(its->patch[0].path, in))
+					snprintf(now.link.getting, sizeof(now.link.getting), "%s%.40s%s%s", its->newest[0] ? "" : "a new ", its->play, its->newest[0] ? " " : "", its->newest);
+			}
+		}
 		compare_versions(0);
+		/* (what the store says is out is what it goes and gets, that starts some seconds later) */
+		if (!now.link.getting[0] && linking_asking())
+		{
+			now.link.got = -1;
+			if (now.newest[0])
+				snprintf(now.link.getting, sizeof(now.link.getting), "proteus %s", now.newest);
+			for (i = 0; !now.link.getting[0] && i < now.found; i++)
+				if (is_in(&installs[i]) && list[installs[i].recomp].newest[0])
+					snprintf(now.link.getting, sizeof(now.link.getting), "%.40s %s", list[installs[i].recomp].play, list[installs[i].recomp].newest);
+		}
 		/* (the cable takes some seconds after the start, a router can take minutes) */
 		if (GetTickCount() - tried > (asked ? 30000 : 1000) && (!asked || (now.link.trouble[0] && now.screen == GAMES && !note.magic[0])))
 		{
@@ -1368,8 +1469,13 @@ int main(void)
 		if ((now.screen == GAMES || note.magic[0]) && !linking_asking() && (what = linking_updates()))
 		{
 			now.getting[0] = 0;
-			take_updates(what);
-			wrong = now.outcome == WENT_WRONG;
+			if (note.magic[0])
+			{
+				take_updates(what);
+				wrong = now.outcome == WENT_WRONG;
+			}
+			else
+				ask_news(what == UPDATED_ITSELF ? NEWS_ITSELF : NEWS_GAMES);
 		}
 		if (follow_note(asked, started, wrong) && now.screen != WORKING)
 			show_note();
