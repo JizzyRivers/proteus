@@ -81,7 +81,7 @@ static int png_sprite(const char *path, sprite *out, char *why, int size)
 int main(int count, char **words)
 {
 	static char page[16384];
-	pharos_view v = { .all = &all, .version = "0.1", .shelves = SHELVES, .what = "" };
+	pharos_view v = { .all = &all, .version = "0.2", .shelves = SHELVES, .what = "" };
 	char path[300];
 	int i, stopped = 0;
 	FILE *in;

@@ -19,18 +19,18 @@ get() {
   [ -f "out/downloads/$1" ] || curl -fsSL -o "out/downloads/$1" "$3"
   echo "$2  out/downloads/$1" | sha256sum -c --quiet
 }
-get tsfp/us.rcp 4fba5758f22fbd12badcf4c58deb1accdf6eff696c0b2cb808d1379744b8589b "$tsfp/releases/download/build-12/us.rcp"
-get tsfp/recomp.ini 86da6af6bd8a8fddb86cb06bf2a5b7d10daea62248cfb62fac1a18610db39723 "$tsfp/releases/download/build-12/recomp.ini"
-get tsfp/NOTICE.md 77e017935f164a6a784823e60647b3eebfc427d20a7fd672217ff9a96f7d859d "$tsfp/raw/build-12/NOTICE.md"
+get tsfp/us.rcp d94cfe3ea30deb5735f2e9ec77dc8c7d76560bc3f94aae1ed33d2fd161fc16ea "$tsfp/releases/download/build-13/us.rcp"
+get tsfp/recomp.ini db9364c9a3df54561a632966a75980f0ae365bb00c801663839cb45d5ace8e3e "$tsfp/releases/download/build-13/recomp.ini"
+get tsfp/NOTICE.md 77e017935f164a6a784823e60647b3eebfc427d20a7fd672217ff9a96f7d859d "$tsfp/raw/build-13/NOTICE.md"
 get bfdx/us.rcp b83c4840ec2a15d52a010930e8872871b5866f35f5bf8c8413a6163945e5d8d0 "$bfdx/releases/download/build-4/us.rcp"
 get bfdx/recomp.ini ecb3e457a57dd203219b3fb080ae4f86389423c5e2883dafb6ef2db5ac210cbc "$bfdx/releases/download/build-4/recomp.ini"
 get bfdx/NOTICE.md 2a111389264008f4bce10df50e6d3799367d9c51ea5939b310e23a6d383c85cc "$bfdx/raw/build-4/NOTICE.md"
 get gddx/us.rcp 796994840030c48786bf02763f21bd31902a379be2f9b1108384aec73130f2f7 "$gddx/releases/download/build-5/us.rcp"
 get gddx/recomp.ini e39fddef6dea0a86f8f2f1a2633bfc9223e17b32511618750be0b3b20d9b35a5 "$gddx/releases/download/build-5/recomp.ini"
 get gddx/NOTICE.md 70d4d7fe81566f53988c20d99f6b939387ddcc656c5344b796d649f73f390a54 "$gddx/raw/build-5/NOTICE.md"
-get hldx/us.rcp 8d6e13551b26a375eae66c1d5ca0d4c5923137f92c780334d79b562cc069b3a9 "$hldx/releases/download/build-1/us.rcp"
-get hldx/recomp.ini c2076c6fb864247c5b9ad18e1493dbd4512a9ac2b44dd44f54cf71dca8d45492 "$hldx/releases/download/build-1/recomp.ini"
-get hldx/NOTICE.md ffb77183c12dd41bd52bb46bacea2bbcb977145359a08181f48788e407ff5e59 "$hldx/raw/build-1/NOTICE.md"
+get hldx/us.rcp 3abc4c22ab58f6d25a0378a198ae5ec819acb4b53be58f579f71f415bc3f9b63 "$hldx/releases/download/build-2/us.rcp"
+get hldx/recomp.ini 057d3367e62ef9775d18cc20e53ddb3e00d7692bae5b6adb059311b0f7441d15 "$hldx/releases/download/build-2/recomp.ini"
+get hldx/NOTICE.md ffb77183c12dd41bd52bb46bacea2bbcb977145359a08181f48788e407ff5e59 "$hldx/raw/build-2/NOTICE.md"
 python3 - "$version" "$pharos" "$@" <<'PY'
 import hashlib
 import sys
