@@ -48,19 +48,37 @@ static void part(const char *page, const char *name, char *out, int size)
 		out[0] = 0;
 }
 
+/* a number with maybe one digit behind the dot, times 10. 0 if there is none (the Xbox has no strtod) */
+static int times_ten(const char **at)
+{
+	int value = 0, any = 0;
+
+	for (; isdigit((unsigned char)**at); (*at)++, any = 1)
+		value = value < 10000 ? value * 10 + **at - '0' : value;
+	value *= 10;
+	if (any && (**at == '.' || **at == ',') && isdigit((unsigned char)(*at)[1]))
+	{
+		value += (*at)[1] - '0';
+		for (++*at; isdigit((unsigned char)**at); ++*at)
+			;
+	}
+	return value;
+}
+
 /* "8.3 / 10", "4/5" or "83" in tenths of 10 */
 static int tenths(const char *words)
 {
-	double value, most;
-	char *end;
+	int value = times_ten(&words), most;
 
-	value = strtod(words, &end);
-	if (end == words || !(value > 0))
-		return 0;
-	end += strspn(end, " ");
-	most = *end == '/' ? strtod(end + 1, 0) : value > 10 ? 100 : 10;
-	value = most > 0 ? value / most * 100 + 0.5 : 0;
-	return value >= 0 && value <= 100.5 ? (int)value : 0;
+	words += strspn(words, " ");
+	if (*words == '/')
+	{
+		words += 1 + strspn(words + 1, " ");
+		most = times_ten(&words);
+	}
+	else
+		most = value > 100 ? 1000 : 100;
+	return most && value <= most ? (value * 100 + most / 2) / most : 0;
 }
 
 int about_any(const about *it)

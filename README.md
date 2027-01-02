@@ -66,6 +66,20 @@ patches n custom versions go together, whichever u put in first: the dx one is a
 
 do that before u run [xcat](https://consolemods.org/xcat). it sends in files it doesnt know, n a patched game is one it doesnt know. it cant tell a patched one from a rare one, so dont make the archive people sort that out
 
+## the store
+
+**right** on the games list (in pharos its START, store) opens [xboxhomebrew.store](https://xboxhomebrew.store): homebrew, apps, emulators n dashboards, straight onto the hard drive. no pc, no ftp
+
+- pick one n it says wat it is, who made it n how big. **A** gets it, **X** takes another drive, hold **B** stops it
+- it lands in `Games`, `Apps`, `Emulators` or `Dashboards` on that drive, so any dash finds it. if it came w a `_resources` pack the art n words go next to it
+- new version out? it says so in the list. it goes over the old one, ur saves in there stay, n an `.ini` or `.cfg` u changed is still there w `.old` behind it
+- stop halfway or the cable comes out? a new one is gone again, no half apps
+- it never touches a folder it didnt make. somethin w that name there already? then urs stays n the new one is called `Name 2`
+- everything comes over https, n every file in the zip gets checked while it unpacks
+- bios n modchip stuff it only shows, that u flash from a pc
+
+idea n store client before this one: [team resurgent](https://github.com/Team-Resurgent). their app still works, our copy of it is [XboxHomebrewStore-JR](https://github.com/JizzyRivers/XboxHomebrewStore-JR). nothin of its code is in here, this is written new for nxdk
+
 ## harbor, ur account
 
 [harbor](https://harbor.xboxhomebrew.store) is the online side: friends, records, achievements n game nights. press the **white** button n then A, it shows 6 letters. type em in at [xboxhomebrew.store/account](https://xboxhomebrew.store/account/) n ur friends, records n the maps u send in are under ur name. once, for every game that has it. u dont need one to play.

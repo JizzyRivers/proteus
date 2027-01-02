@@ -36,10 +36,13 @@ char pharos_key(int set, int key) { return keys[set][key]; }
 static const pharos_view *v;
 int pharos_more;
 
+/* (behind a menu, the files n the store it stays the clay: whats on there is made for that) */
+static const uint32_t *wall(void) { return v->menu || v->files || v->store || v->looking ? 0 : v->wall; }
+
 /* words on the clay, or on the wall when there is one */
-#define WORDS (v->wall ? FOAM : dress.clay_words)
-#define WORDS_RED (v->wall ? AMBER : dress.clay_red)
-#define WORDS_QUIET (v->wall ? QUIET : dress.clay_quiet)
+#define WORDS (wall() ? FOAM : dress.clay_words)
+#define WORDS_RED (wall() ? AMBER : dress.clay_red)
+#define WORDS_QUIET (wall() ? QUIET : dress.clay_quiet)
 
 /* ---------- the pot it is all painted on */
 
@@ -125,9 +128,9 @@ static void grounds(uint32_t now)
 {
 	int x;
 
-	if (v->wall)
+	if (wall())
 	{
-		memcpy(canvas, v->wall, sizeof(canvas));
+		memcpy(canvas, wall(), sizeof(canvas));
 		foot(0);
 		return;
 	}
@@ -372,19 +375,19 @@ static void picture(uint32_t now)
 		since = now;
 	}
 	ease(since, now, 900, &grown);
-	if (dress.vine && !v->wall)
+	if (dress.vine && !wall())
 		window(x, y, x + v->art_wide, y + v->art_high, grown, INK);
 	rectangle(x - 3, y - 3, x + v->art_wide + 3, y + v->art_high + 3, INK);
 	for (i = 0; i < v->art_high; i++)
 		memcpy(&canvas[y + i][x], v->art + i * v->art_wide, v->art_wide * 4);
-	if (dress.frame.pixels && !v->wall)
+	if (dress.frame.pixels && !wall())
 		put(&dress.frame, SIDE + (ART_WIDE - dress.frame.wide) / 2, 40 + (ART_HIGH - dress.frame.high) / 2);
 }
 
 /* ten of them, n the part of the last one in a color between */
 static void stars(int x, int y, int rating)
 {
-	uint32_t dim = mix(v->wall ? FOAM : INK, v->wall ? 0 : INSET, 0.7f);
+	uint32_t dim = mix(wall() ? FOAM : INK, wall() ? 0 : INSET, 0.7f);
 	int i, j;
 
 	for (i = 0; i < 10; i++, x += 15)
@@ -512,7 +515,7 @@ static void gallery(uint32_t now)
 	static uint32_t since;
 	float grown;
 
-	if (!back() && !v->wall)
+	if (!back() && !wall())
 		clay(now, 0, 0, WIDTH, BOTTOM);
 	if (last_page != v->page || last != v->big)
 		since = now;
@@ -520,7 +523,7 @@ static void gallery(uint32_t now)
 	ease(since, now, 1100, &grown);
 	if (v->big_wide)
 	{
-		if (dress.vine && !v->wall)
+		if (dress.vine && !wall())
 			window(x, y, x + v->big_wide, y + v->big_high, grown, INK);
 		rectangle(x - 3, y - 3, x + v->big_wide + 3, y + v->big_high + 3, INK);
 	}

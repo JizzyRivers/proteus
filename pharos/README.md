@@ -9,7 +9,8 @@ proteus as a whole dash. the lighthouse, it shows u everything thats on the isla
 ## wat works
 
 - looks thru E: F: G: n up for games, homebrew, emulators n apps by itself, no shortcuts to make. it remembers the list after that
-- box art n the words from the `_resources` art packs
+- the `_resources` art packs, the ones [XBMC4Gamers](https://github.com/Rocky5/XBMC4Gamers) uses: poster, the games own fan art (blurry n dark) behind everything, year n rating in the list. **Y** is the info page: synopsis, stars, esrb, then genre, makers, players n online, then every picture there is. left n right go thru em. dont like it behind the list? settings, the games' own art, off
+- **the store**: START, store. everything on [xboxhomebrew.store](https://xboxhomebrew.store), by kind or search, A puts it on a drive n its on ur shelf right away. same one as in nomad, [more here](../README.md#the-store)
 - opens an emulator n shows whats in it, w every kind of art thats in there: box, 3d box, cart, titles, screens n so on
 - starts the game straight in the emulator, for the ones that take that (it checks). quit n ur back in pharos on that game
 - favourites, recents, search
@@ -75,6 +76,7 @@ on a devkit or in cerbios debug mode the monitor has the network, so there its `
 | `src/emulator.c` | whats in an emulator n how to start a game in it |
 | `src/about.c` | the words about a game |
 | `pharos/family.c`, `src/proteus.c` | the lighthouse, the eye, the letters n the colors |
+| `src/shop.c`, `src/shopping.c` | the store: the list n the unpacking (runs on a pc too, `test/shop.c`), n the thread that gets it |
 | `src/mods.c` | the mods menu gets its own thread here, `src/patches.c` n `src/recomp.c` do the work (same ones as nomad) |
 | `src/trainer.c`, `tools/trainer.s` | puts a trainer in an xbe, n the bit of code that runs it (`test/trainer.py` runs it on a made-up cpu, n one ran on a real xbox) |
 | `src/skin.c`, `pharos/skins` | skins |
