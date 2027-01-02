@@ -202,6 +202,19 @@ int main(int count, char **words)
 
 			v.menu = back, v.menu_rows = 8, v.menu_row = 3, v.menu_title = "back room";
 			shot(&v, "back_room");
+		}
+		{
+			static const pharos_row harbor[] = { { "this xbox", "ALongNameOf20Letters", "TL6J, Living room. A links it again" }, { "discord", "somebody.with.a.long_name", "unlink it on xboxhomebrew.store/account" },
+				{ "show it on discord", "on", "what ur playin, for who sees ur profile" }, { "bob", "TimeSplitters DX", "has a room open, u can join. Co-op" }, { "WWWWWWWWWWWWWWWWWWWW", "Proteus Pharos", "is on right now" },
+				{ "game night", "soon", "friday fight night, Halo DX" }, { "new messages", "3", "read em on harbor.xboxhomebrew.store" } };
+
+			v.menu = harbor, v.menu_rows = 7, v.menu_row = 3, v.menu_title = "harbor";
+			shot(&v, "harbor");
+			v.code = "WXYZ-1234", v.code_title = "discord.com/activate", v.code_words = "on ur phone or pc: type this in n say yes. then discord shows when ur on";
+			shot(&v, "harbor_web");
+			v.code = "WMW QGM", v.code_title = "our discord server", v.code_words = "type /link there, w this as the code. its good for ten minutes";
+			shot(&v, "harbor_bot");
+			v.code = 0;
 			v.menu = rows, v.menu_rows = 11, v.menu_row = 2, v.menu_title = "settings";
 		}
 		v.ask = "clear the caches?", v.ask_words = "games make them again when they need them. saves stay";

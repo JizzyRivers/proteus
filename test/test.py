@@ -1919,6 +1919,166 @@ class Launcher(unittest.TestCase):
             self.assertNotIn('recalled', self.run_cli(**where))
 
 
+class Here(unittest.TestCase):
+    """src/online/here.c with a store made here: who is in the launcher, their friends and their Discord"""
+    SECRET = b'ABCDEFGHJKLMNPQR'
+
+    @classmethod
+    def setUpClass(cls):
+        cls.built = tempfile.TemporaryDirectory()
+        cls.cli = Path(cls.built.name) / 'here'
+        subprocess.run(['gcc', '-std=c99', '-D_DEFAULT_SOURCE', '-g', '-O1', '-Wall', '-Wextra', '-Werror', '-Wno-format-truncation',
+                        '-fsanitize=address,undefined', '-fno-sanitize-recover=all', '-I', HERE / '../src', '-o', cls.cli, HERE / 'here.c',
+                        HERE / '../src/online/here.c', HERE / '../src/online/monocypher/monocypher.c'], check=True)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.built.cleanup()
+
+    def setUp(self):
+        self.it = subprocess.Popen([self.cli, 'ABCD', self.SECRET.decode(), 'nomad', '0.9.8'], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                   stderr=subprocess.PIPE, encoding='utf8')
+        self.addCleanup(self.end)
+        self.key = None
+
+    def end(self):
+        out, wrong = self.it.communicate()
+        self.assertEqual((self.it.returncode, wrong), (0, ''))
+
+    @staticmethod
+    def seal(*parts):
+        return hashlib.blake2b(b''.join(one if isinstance(one, bytes) else one.encode() for one in parts)).hexdigest()[:64]
+
+    def say(self, line):
+        self.it.stdin.write(line + '\n')
+        self.it.stdin.flush()
+
+    def ask(self, *orders):
+        for one in orders:
+            self.say(one)
+        self.say('ask')
+        path, _, text = self.it.stdout.readline().rstrip('\n').partition(' ')
+        return path, text.replace('|', '\n')
+
+    def answer(self, status, text):
+        self.say(f'{status} ' + text.replace('\n', '|'))
+        line = self.it.stdout.readline().rstrip('\n')
+        found = re.match(r'wait=(.*?) live=(.*?) gone=(.*?) discord=(.*?) shown=(.*?) bot=(.*?) name=(.*?) code=(.*?) words=(.*?) on=(.*?) unread=(.*?) event=(.*?) news=(.*?)((?: friend=.*)?)$', line)
+        names = ('wait', 'live', 'gone', 'discord', 'shown', 'bot', 'name', 'code', 'words', 'on', 'unread', 'event', 'news', 'friends')
+        return {name: int(one) if re.fullmatch(r'\d+', one) else one for name, one in zip(names, found.groups())}
+
+    def hello(self, *orders):
+        path, text = self.ask(*orders)
+        self.assertEqual(path, '/api/social/v1/hello')
+        line, seal = text.split('\n')[:2]
+        words = line.split('\t')
+        self.assertEqual((words[0], words[1], words[4], words[5], len(words[2]), len(words[3])), ('hello', 'ABCD', 'nomad', '0.9.8', 32, 64))
+        self.assertEqual(seal, 'seal\t' + self.seal('xbhs hello\n', self.SECRET, '\n', line))
+        self.key = hashlib.blake2b(b'xbhs social\n' + self.SECRET + b'\n' + words[2].encode() + b'\n' + b'ef' * 16).digest()[:32]
+        return self.answer(200, self.sealed('session\t0123456789abcdef\t' + 'ef' * 16 + '\tJos\u00e9\n'))
+
+    def sealed(self, text):
+        return text + 'seal\t' + self.seal('xbhs down\n', self.key, text) + '\n'
+
+    def turn(self, *orders):
+        """what it asked, without the seal"""
+        path, text = self.ask(*orders)
+        self.assertEqual(path, '/api/social/v1/turn')
+        body, _, seal = text.rpartition('seal\t')
+        self.assertEqual(seal.strip(), self.seal('xbhs up\n', self.key, body))
+        return body.split('\n')[:-1]
+
+    def told(self, number, *lines):
+        return self.answer(200, self.sealed('\n'.join([f'ok\t{number}', *lines]) + '\n'))
+
+    def test_here(self):
+        got = self.hello()
+        self.assertEqual((got['wait'], got['live']), (0, 1))
+        self.assertEqual(self.turn(), ['0123456789abcdef\t1', 'at\tmenu\t\t0', 'mail', 'discord'])
+        got = self.told(1, 'discord\tlinked\tann.d\t1', 'unread\t3', 'something\tnew', 'event\te1\tfight night\t120\tHalo DX',
+                        'friend\tbob\t2\tHalo DX\tlobby\tCo-op\t1\t' + 'ab' * 32, 'friend\tcat\t2\tProteus Nomad\tmenu\t\t0\t' + 'ab' * 32, 'friend\tdan\t0')
+        self.assertEqual((got['wait'], got['discord'], got['shown'], got['name'], got['on'], got['unread']), (30, 5, 2, 'ann.d', 2, 3))
+        self.assertEqual(got['friends'], ' friend=bob/Halo DX/Co-op/1 friend=cat/Proteus Nomad//0')
+        self.assertEqual(got['news'], 'bob has a room open in Halo DX')
+        self.assertEqual(got['event'], 'fight night/Halo DX/120')
+        # the same again is no news. When he closes it and opens another one it is
+        room = 'friend\tbob\t2\tHalo DX\tlobby\tCo-op\t%d\t' + 'ab' * 32
+        for number, (open_, news) in enumerate(((1, ''), (0, ''), (1, 'bob has a room open in Halo DX')), 2):
+            self.turn()
+            self.assertEqual(self.told(number, room % open_)['news'], news)
+
+    def test_news_one_at_a_time(self):
+        self.hello()
+        lines = ['note\t7\tbob\ttext\thi there', 'note\t9\tcat\tvoice\t4', 'event\te1\tfight night\t0\tHalo DX', 'friend\tbob\t2\tHalo DX\tlobby\t\t1\tk', 'friend\tcat\t2\tHalo DX\tlobby\t\t1\tk']
+        heard = []
+        for number in range(1, 7):
+            self.turn()
+            heard.append(self.told(number, *lines)['news'])
+        self.assertEqual(heard, ['bob has a room open in Halo DX', 'cat has a room open in Halo DX', 'on now: fight night', 'cat sent u a voice message', '', ''])
+        self.turn()
+        long = self.told(7, 'note\t10\tbob\ttext\t' + '\u00e9' * 120)['news']
+        self.assertEqual((long[:5], len(long.encode()) <= 109, set(long[5:])), ('bob: ', True, {'\u00e9'}))
+
+    def test_discord(self):
+        self.hello()
+        self.assertEqual(self.turn('start')[-1], 'discord\tstart')
+        # no answer: the same number says the same, also when there is something else to do by now
+        self.assertEqual(self.answer(0, '')['wait'], 5)
+        again = self.turn('stop')
+        self.assertEqual((again[0][-2:], again[-1]), ('\t1', 'discord\tstart'))
+        got = self.told(1, 'discord\tbusy')
+        self.assertEqual((got['wait'], got['discord']), (0, 3))
+        self.assertEqual(self.turn()[-1], 'discord\tstop')
+        self.assertEqual(self.told(2, 'discord\tnone')['discord'], 2)
+        self.turn()
+        got = self.told(3, 'discord\tcode\tweb\tWXYZ-1234')
+        self.assertEqual((got['wait'], got['discord'], got['bot'], got['code']), (3, 4, 0, 'WXYZ-1234'))
+        self.turn()
+        got = self.told(4, 'discord\tcode\tbot\tABCDEF')
+        self.assertEqual((got['bot'], got['code']), (1, 'ABCDEF'))
+        for number, (words, shown) in enumerate((('linked\tann\t0', 1), ('linked\tann\t2', 3), ('linked\tann\t', 0)), 5):
+            self.turn()
+            self.assertEqual(self.told(number, 'discord\t' + words)['shown'], shown)
+        self.assertEqual(self.turn('hide')[-1], 'discord\tshow\t0')
+        self.assertEqual(self.told(8, 'discord\twrong\tNobody typed it')['words'], 'Nobody typed it')
+        self.turn()
+        self.assertEqual(self.told(9, 'discord\tsomething new')['discord'], 0)
+
+    def test_what_goes_wrong(self):
+        self.hello()
+        self.turn('start')
+        # the store started again: what was on its way goes along with the new session
+        got = self.answer(401, 'error\tsession\tSay hello first\n')
+        self.assertEqual((got['live'], got['wait']), (0, 5))
+        self.hello()
+        self.assertEqual(self.turn()[-1], 'discord\tstart')
+        # not the store
+        for bad in ('ok\t1\n', 'ok\t1\nseal\t' + '0' * 64 + '\n', '', 'seal\t', '<html>' * 50, self.sealed('ok\t7\n')):
+            got = self.answer(200, bad)
+            self.assertEqual((got['discord'], got['live']), (0, 1))
+            self.turn()
+        self.assertGreater(got['wait'], 100)
+        self.assertEqual(self.told(1)['wait'], 30)
+        self.turn()
+        self.assertEqual(self.answer(401, 'error\taccount\tThis console is not linked\n'), {**got, 'wait': 600, 'live': 0, 'gone': 1})
+        self.ask()
+        self.assertEqual(self.answer(404, 'error\tgame\tThe store does not know this game\n')['wait'], 1800)
+        self.ask()
+        self.assertEqual(self.answer(200, 'session\t0123456789abcdef\t' + 'ef' * 16 + '\tann\nseal\t' + '0' * 64 + '\n')['live'], 0)
+        for bad in ('session\t', 'session\t0123', 'session\t' + 'g' * 60):
+            self.ask()
+            self.assertEqual(self.answer(200, bad)['live'], 0)
+
+    def test_leaving(self):
+        self.hello()
+        self.turn()
+        self.answer(0, '')
+        self.assertEqual(self.turn('leave'), ['0123456789abcdef\t2', 'at\tmenu\t\t0', 'mail', 'bye'])
+        self.assertEqual(self.told(2)['live'], 0)
+        self.assertEqual(self.ask()[0], '/api/social/v1/hello')
+        self.answer(0, '')
+
+
 class Fetching(unittest.TestCase):
     """the downloader, from web servers on this pc"""
     CONFIG = '''[ca]

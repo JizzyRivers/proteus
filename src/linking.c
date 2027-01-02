@@ -1,8 +1,8 @@
 /* SPDX-License-Identifier: BSD-2-Clause OR CC0-1.0
 
-LINKING.C: see linking.h. What goes over the wire is in xboxgames-online's
-LINKING.md. The same thread asks the store for newer versions, once when the
-launcher starts: without a cable or an answer nobody hears about that. */
+LINKING.C: see linking.h. A thread starts the network, asks the store for newer
+versions, once when the launcher starts, and gets files. Without a cable or an
+answer nobody hears about that. */
 
 #include "linking.h"
 #include "address.h"
@@ -11,10 +11,7 @@ launcher starts: without a cable or an answer nobody hears about that. */
 #include "files.h"
 #include "newest.h"
 #include "update.h"
-#include "store_key.h"
 #include "online/http.h"
-#include "online/link.h"
-#include "online/platform_nxdk.h"
 
 #include <nvnetdrv.h>
 #include <stdio.h>
@@ -22,13 +19,14 @@ launcher starts: without a cable or an answer nobody hears about that. */
 #include <windows.h>
 #include <xboxkrnl/xboxkrnl.h>
 
-enum { MINUTES = 10, CABLE = 1 };
+enum { CABLE = 1 };
 
 static linking_state now;
 static CRITICAL_SECTION lock;
 static int have_lock, net_running;
-/* under the lock: is the thread busy, only with asking for versions, and has it to link after that? */
-static int running, asking, link_next;
+static volatile int net_good;
+/* under the lock: is the thread busy, and with asking for versions? */
+static int running, asking;
 static char newest[1000];
 static int updates;
 static const char *my_version;
@@ -38,97 +36,13 @@ static int fetch_next;
 static volatile int fetch_percent, update_percent;
 static HANDLE thread;
 
-static void say(int step, const char *words)
-{
-	EnterCriticalSection(&lock);
-	now.step = step;
-	snprintf(now.words, sizeof(now.words), "%.70s", words);
-	LeaveCriticalSection(&lock);
-}
-
 void linking_get(linking_state *state)
 {
 	EnterCriticalSection(&lock);
 	*state = now;
 	state->got = update_percent;
 	LeaveCriticalSection(&lock);
-}
-
-/* (the font has ASCII only: one ? for each letter that is something else) */
-static void ascii(char *to, int size, const char *from)
-{
-	int i;
-
-	for (i = 0; *from && i < size - 1; from++)
-		if ((*from & 0xC0) != 0x80)
-			to[i++] = *from & 0x80 ? '?' : *from;
-	to[i] = 0;
-}
-
-static void set_account(const link_account *account)
-{
-	EnterCriticalSection(&lock);
-	ascii(now.user, sizeof(now.user), account->user[0] ? account->user : account->id);
-	ascii(now.key, sizeof(now.key), account->id);
-	LeaveCriticalSection(&lock);
-}
-
-/* what its owner calls it, in UTF-8 */
-static void own_name(char *name, int size)
-{
-	static uint8_t names[LINK_NAMES_SIZE];
-	file in = file_open(LINK_NAMES);
-
-	name[0] = 0;
-	if (!in)
-		return;
-	if (file_size(in) == sizeof(names) && file_read(in, names, sizeof(names)))
-		link_name(names, sizeof(names), name, size);
-	file_close(in);
-}
-
-void linking_look(void)
-{
-	link_account account;
-	char text[256], name[100];
-	file in;
-	uint32_t size;
-
-	if (!have_lock)
-		InitializeCriticalSection(&lock);
-	have_lock = 1;
-	own_name(name, sizeof(name));
-	EnterCriticalSection(&lock);
-	ascii(now.name, sizeof(now.name), name);
-	LeaveCriticalSection(&lock);
-	in = file_open(LINK_FILE);
-	if (!in)
-		return;
-	size = file_size(in);
-	if (size >= sizeof(text))
-		size = sizeof(text) - 1;
-	text[size] = 0;
-	if (file_read(in, text, size) && link_read(&account, text))
-		set_account(&account);
-	file_close(in);
-	crypto_wipe(text, sizeof(text));
-	crypto_wipe(&account, sizeof(account));
-}
-
-static int save(const link_account *account)
-{
-	char text[256];
-	int length = link_write(account, text, sizeof(text)), good;
-	file out;
-
-	folder_make(LINK_FOLDER);
-	out = file_create(LINK_FILE ".new");
-	if (!out)
-		return 0;
-	good = length && file_write(out, text, (uint32_t)length);
-	good = file_close(out) && good && file_move(LINK_FILE ".new", LINK_FILE);
-	crypto_wipe(text, sizeof(text));
-	return good;
+	harbor_get(&state->harbor);
 }
 
 /* 1 if it has to stop */
@@ -177,7 +91,6 @@ static const char *start_net(void)
 			return "no network: it did not start";
 		}
 		net_running = 1;
-		nxdk_random_start();
 	}
 	/* (no address yet: the cable may only just have gone in) */
 	for (i = 0; !address_there(); i++)
@@ -203,90 +116,50 @@ static const char *start_net(void)
 	if (!strncmp(now.trouble, "no network", 10))
 		now.trouble[0] = 0;
 	LeaveCriticalSection(&lock);
+	net_good = 1;
 	return 0;
 }
 
-static int store_key(uint8_t key[32])
+/* for harbor.h. The thread down there starts the network, so somebody who wants it starts that */
+static const char *net(int wanted)
 {
-	unsigned value;
-	int i;
+	static char why[sizeof(now.trouble)];
+	int busy;
 
-	if (strlen(STORE_KEY) != 64)
+	if (monitor_there())
+		return MONITOR;
+	if (!(PhyGetLinkState(TRUE) & CABLE))
+		return NO_CABLE;
+	if (net_good && address_there())
 		return 0;
-	for (i = 0; i < 32; i++)
-	{
-		if (sscanf(&STORE_KEY[i * 2], "%2x", &value) != 1)
-			return 0;
-		key[i] = (uint8_t)value;
-	}
-	return 1;
+	if (wanted && linking_ask_newest(my_version))
+		return "";
+	EnterCriticalSection(&lock);
+	busy = running;
+	snprintf(why, sizeof(why), "%s", now.trouble[0] ? now.trouble : "no network. try again in a bit");
+	LeaveCriticalSection(&lock);
+	return busy ? "" : why;
 }
 
-/* why it did not work, or 0 */
-static const char *link_up(link_try *link, link_account *account)
+void linking_open(const char *version)
 {
-	static char answer[1024];
-	np_address store;
-	uint8_t key[32], random[32];
-	char path[80], name[100];
-	const char *wrong;
-	DWORD start;
-	int state;
-
-	if (!store_key(key))
-		return "this version cannot link yet, get the newest one";
-	if ((wrong = start_net()))
-		return wrong;
-	if (stop)
-		return 0;
-	say(LINKING_BUSY, "asking harbor for a code");
-	if (!nxdk_find(LINK_HOST, 80, &store))
-		return "could not find harbor. is there internet?";
-	nxdk_random(NULL, random, sizeof(random));
-	own_name(name, sizeof(name));
-	link_ask(link, random, key, name[0] ? name : "Xbox", answer, sizeof(answer));
-	if (!http_ask(store.ip, store.port, LINK_HOST, LINK_START, answer, answer, sizeof(answer)))
-		return "harbor does not answer. try again later";
-	if (!link_answer(link, answer))
-		return link_error(answer) ? link_error(answer) : "that was not harbor. nothing was linked";
-	EnterCriticalSection(&lock);
-	strcpy(now.code, link->code);
-	now.step = LINKING_CODE;
-	LeaveCriticalSection(&lock);
-
-	snprintf(path, sizeof(path), LINK_POLL "%s", link->ticket);
-	start = GetTickCount();
-	while (GetTickCount() - start < MINUTES * 60 * 1000)
-	{
-		if (rest(LINK_WAIT * 1000))
-			return 0;
-		/* (no answer once is nothing: it asks again) */
-		if (!http_ask(store.ip, store.port, LINK_HOST, path, 0, answer, sizeof(answer)))
-			continue;
-		state = link_poll(link, answer, account);
-		if (state == LINK_DONE)
-		{
-			if (!save(account))
-				return "could not write to E:";
-			set_account(account);
-			return 0;
-		}
-		/* (a web server's own page about being busy is not an answer) */
-		if (state == LINK_BAD && link_error(answer))
-			return link_error(answer);
-	}
-	return "nobody typed the code in. try again";
+	if (!have_lock)
+		InitializeCriticalSection(&lock);
+	have_lock = 1;
+	my_version = version;
+	harbor_look();
+	harbor_start("nomad", version, net);
 }
 
 static void ask_newest(void)
 {
 	static char answer[sizeof(newest)];
 	char words[80], address[64];
-	np_address store;
+	unsigned char store[4];
 
 	if (start_net() || stop)
 		return;
-	if (!nxdk_find(LINK_HOST, 80, &store))
+	if (!harbor_find(LINK_HOST, 80, store))
 	{
 		if (!stop)
 		{
@@ -299,7 +172,7 @@ static void ask_newest(void)
 	trouble("");
 	if (stop)
 		return;
-	if (http_ask(store.ip, store.port, LINK_HOST, NEWEST_PATH, 0, answer, sizeof(answer)) != 200)
+	if (http_ask(store, 80, LINK_HOST, NEWEST_PATH, 0, answer, sizeof(answer)) != 200)
 		return;
 	EnterCriticalSection(&lock);
 	memcpy(newest, answer, sizeof(newest));
@@ -340,32 +213,12 @@ int linking_newest(char *answer, int size)
 	return there;
 }
 
-static void link_now(void)
+static int find(const char *host, int port, unsigned char address[4])
 {
-	link_try link;
-	link_account account;
-	const char *wrong;
-
-	wrong = link_up(&link, &account);
-	crypto_wipe(&link, sizeof(link));
-	crypto_wipe(&account, sizeof(account));
-	say(wrong && !stop ? LINKING_FAILED : LINKING_IDLE, wrong && !stop ? wrong : "");
-}
-
-static int find_host(const char *host, int port, unsigned char address[4])
-{
-	np_address found;
-
-	if (stop || !nxdk_find(host, (uint16_t)port, &found))
+	if (stop || !harbor_find(host, port, address))
 		return 0;
 	trouble("");
-	memcpy(address, found.ip, 4);
 	return 1;
-}
-
-static void luck(unsigned char *to, int size)
-{
-	nxdk_random(NULL, to, size);
 }
 
 static void fetch_now(void)
@@ -373,7 +226,7 @@ static void fetch_now(void)
 	const char *wrong = start_net();
 
 	if (!wrong)
-		wrong = fetch_file(fetch_link, fetch_path, find_host, luck, &fetch_percent, &stop);
+		wrong = fetch_file(fetch_link, fetch_path, find, harbor_luck, &fetch_percent, &stop);
 	EnterCriticalSection(&lock);
 	snprintf(fetch_words, sizeof(fetch_words), "%s", wrong ? wrong : "");
 	LeaveCriticalSection(&lock);
@@ -387,7 +240,7 @@ static int get_update(const char *link, const char *path)
 	int busy, good;
 
 	EnterCriticalSection(&lock);
-	busy = stop || fetch_next || link_next;
+	busy = stop || fetch_next;
 	update_percent = -1;
 	/* (asking what there is takes no time, and mostly there is nothing) */
 	if (!busy && strncmp(link, "https://api.", 12))
@@ -398,7 +251,7 @@ static int get_update(const char *link, const char *path)
 			snprintf(now.getting, sizeof(now.getting), "proteus %.*s", (int)strlen(name) - 13, name + 9);
 	}
 	LeaveCriticalSection(&lock);
-	good = !busy && !fetch_file(link, path, find_host, luck, &update_percent, &stop);
+	good = !busy && !fetch_file(link, path, find, harbor_luck, &update_percent, &stop);
 	return good;
 }
 
@@ -432,13 +285,6 @@ static DWORD WINAPI work(LPVOID nothing)
 		fetch_now();
 		EnterCriticalSection(&lock);
 		fetch_next = 0;
-	}
-	while (link_next)
-	{
-		link_next = 0;
-		LeaveCriticalSection(&lock);
-		link_now();
-		EnterCriticalSection(&lock);
 	}
 	running = 0;
 	LeaveCriticalSection(&lock);
@@ -475,33 +321,11 @@ int linking_ask_newest(const char *version)
 	if (good)
 	{
 		asking = 1;
-		link_next = 0;
 		if (!start_work())
 			asking = 0;
 	}
 	LeaveCriticalSection(&lock);
 	return good;
-}
-
-void linking_start(void)
-{
-	int good = 1;
-
-	EnterCriticalSection(&lock);
-	/* (still busy with stopping: the button has to be pressed again) */
-	if (running && !asking)
-	{
-		LeaveCriticalSection(&lock);
-		return;
-	}
-	link_next = 1;
-	now.step = LINKING_BUSY;
-	strcpy(now.words, "starting the network");
-	if (!running)
-		good = start_work();
-	LeaveCriticalSection(&lock);
-	if (!good)
-		say(LINKING_FAILED, "out of memory");
 }
 
 int linking_fetch(const char *link, const char *path)
@@ -541,13 +365,7 @@ int linking_fetching(int *percent, char *words, int size)
 void linking_stop(void)
 {
 	EnterCriticalSection(&lock);
-	/* (it was still waiting for its turn) */
-	if (asking && !fetch_next)
-	{
-		link_next = 0;
-		now.step = LINKING_IDLE;
-	}
-	else
+	if (fetch_next)
 		stop = 1;
 	LeaveCriticalSection(&lock);
 }
@@ -556,11 +374,11 @@ void linking_shut_down(void)
 {
 	EnterCriticalSection(&lock);
 	stop = 1;
-	link_next = 0;
 	LeaveCriticalSection(&lock);
+	harbor_stop();
 	if (thread)
 		WaitForSingleObject(thread, 25000);
 	if (net_running)
 		nvnetdrv_stop();
-	net_running = 0;
+	net_running = net_good = 0;
 }

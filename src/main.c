@@ -1208,14 +1208,21 @@ static void press_patches(int button)
 
 static void press_account(int button)
 {
-	int busy;
+	const harbor_state *link = &now.link.harbor;
+	int busy, code;
 
 	linking_get(&now.link);
-	busy = now.link.step == LINKING_BUSY || now.link.step == LINKING_CODE;
-	if (button == SDL_CONTROLLER_BUTTON_A && !busy)
-		linking_start();
+	busy = link->step == HARBOR_BUSY || link->step == HARBOR_CODE;
+	code = link->step == HARBOR_IDLE && link->seen.discord == DISCORD_CODE;
+	if (button == SDL_CONTROLLER_BUTTON_A && !busy && !code)
+		harbor_link();
+	else if (button == SDL_CONTROLLER_BUTTON_X && !busy && !code && link->user[0])
+		harbor_discord(link->seen.discord != DISCORD_LINKED || link->seen.shown == SHOWN_ASK ? HERE_START
+			: link->seen.shown == SHOWN_YES ? HERE_HIDE : link->seen.shown == SHOWN_NO ? HERE_SHOW : HERE_NOTHING);
 	else if (button == SDL_CONTROLLER_BUTTON_B && busy)
-		linking_stop();
+		harbor_cancel();
+	else if (button == SDL_CONTROLLER_BUTTON_B && code)
+		harbor_discord(HERE_STOP);
 	else if (button == SDL_CONTROLLER_BUTTON_B)
 		now.screen = GAMES;
 }
@@ -1373,7 +1380,7 @@ int main(void)
 {
 	char device[40];
 	int i, button, asked, what, wrong = 0;
-	DWORD started, tried;
+	DWORD started, tried, news_since = 0;
 
 	screen_start();
 	pads_start();
@@ -1401,7 +1408,7 @@ int main(void)
 #endif
 	read_note();
 	say_where();
-	linking_look();
+	linking_open(VERSION);
 	remote_start(0);
 	look(0);
 	/* (a game that sent somebody here was asked already) */
@@ -1422,6 +1429,8 @@ int main(void)
 			pad != NULL, SDL_NumJoysticks(), SDL_NumJoysticks() ? (SDL_IsGameController(0) ? "controller" : "no controller") : "none", SDL_GetError(), painted, given);
 #endif
 		while (running && (button = next_button()) >= 0)
+		{
+			harbor_touch();
 			if (!note.magic[0])
 				press(button);
 			else if (button == SDL_CONTROLLER_BUTTON_B)
@@ -1429,8 +1438,13 @@ int main(void)
 				note.magic[0] = now.getting[0] = 0;
 				now.screen = GAMES;
 			}
+		}
 		scroll();
 		linking_get(&now.link);
+		if (now.news_line[0] && GetTickCount() - news_since > 12000)
+			now.news_line[0] = 0;
+		if (!now.news_line[0] && harbor_news(now.news_line, sizeof(now.news_line)))
+			news_since = GetTickCount();
 		/* (it only knows the folder. He has more in there than somebody has games: those get one name) */
 		if (now.link.getting[0] && strncmp(now.link.getting, "proteus ", 8))
 		{

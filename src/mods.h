@@ -36,7 +36,5 @@ extern patch_sheet mods_sheet;
 int mods_go(int what, const char *folder, const char *name, int update);
 /* are the switches something else than what is in the game now? */
 int mods_changed(void);
-/* with every button: for the random numbers https needs */
-void mods_stir(void);
 
 #endif

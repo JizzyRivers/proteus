@@ -68,7 +68,9 @@ do that before u run [xcat](https://consolemods.org/xcat). it sends in files it 
 
 ## harbor, ur account
 
-[harbor](https://harbor.xboxhomebrew.store) is the online side: friends, records, achievements n game nights. press the **white** button n then A, it shows 6 letters. type em in at [xboxhomebrew.store/account](https://xboxhomebrew.store/account/) n ur friends, records n the maps u send in are under ur name. once, for every game that has it. u dont need one to play. wat it does: [LINKING.md](https://github.com/JizzyRivers/xboxgames-online/blob/main/LINKING.md)
+[harbor](https://harbor.xboxhomebrew.store) is the online side: friends, records, achievements n game nights. press the **white** button n then A, it shows 6 letters. type em in at [xboxhomebrew.store/account](https://xboxhomebrew.store/account/) n ur friends, records n the maps u send in are under ur name. once, for every game that has it. u dont need one to play.
+
+linked, the white button also shows which friends r on n where, n **X** links ur discord: it shows a code for discord, n after that ur discord says when ur in nomad, pharos or a dx game. X again hides it. nomad n pharos tell harbor ur there while ur in them, 15 min without a button n ur gone. dont want that? switch it off on ur account on the website. not linked = it says nothin to nobody. wat linking does: [LINKING.md](https://github.com/JizzyRivers/xboxgames-online/blob/main/LINKING.md)
 
 ## the look n the tune
 

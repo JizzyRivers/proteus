@@ -164,6 +164,11 @@ static void scroller(void)
 		text(LEFT, 444, FACE_TEXT, AMBER, line);
 		return;
 	}
+	if (v->news_line[0])
+	{
+		text_fit(LEFT, 444, 560, FACE_TEXT, 3, AMBER, v->news_line);
+		return;
+	}
 	if (v->newest[0] && v->screen != NEWS)
 	{
 		snprintf(line, sizeof(line), v->later ? "proteus %s waits here, it asks again the next time"
@@ -645,61 +650,140 @@ static void draw_working(void)
 	finish(list, v->can_stop);
 }
 
-/* linking.c does the work: he is held until he says whose Xbox it is */
+/* a code to type in somewhere else, in two halves when it is long */
+static void big_code(int y, const char *code)
+{
+	int length = (int)strlen(code), half = length == 6 ? 3 : (int)strcspn(code, "-"), i;
+	char line[16];
+
+	snprintf(line, sizeof(line), "%.*s", half, code);
+	code += half + (code[half] == '-');
+	if (length <= 6)
+	{
+		i = (int)text(LEFT, y, FACE_CODE, INK, line);
+		text(i + 20, y, FACE_CODE, INK, code);
+		return;
+	}
+	i = (int)text(LEFT, y - 11, FACE_BIG, INK, line);
+	text(i + 12, y - 11, FACE_BIG, INK, code);
+}
+
+static void waiting(int y)
+{
+	char line[40];
+
+	snprintf(line, sizeof(line), "waiting for you%.*s", (int)(clock_now / 500 % 4), "...");
+	text(LEFT, y, FACE_TEXT, FOAM, line);
+}
+
+static const char *discord_line(const here_seen *seen, char *line, int size)
+{
+	static const char *const shown[] = { "discord: %s", "hidden on discord: %s", "shows on discord: %s", "discord: %s" };
+
+	switch (seen->discord)
+	{
+	case DISCORD_NONE: return "discord: not linked. X links it";
+	case DISCORD_BUSY: return "discord: one sec";
+	case DISCORD_LINKED:
+		snprintf(line, size, shown[seen->shown], seen->discord_name);
+		return line;
+	default: return "";
+	}
+}
+
+/* harbor.c does the work: he is held until he says whose Xbox it is */
 static void draw_account(void)
 {
 	static const button stop[] = { { "B", "stop" } };
 	static const button link_it[] = { { "A", "link it" }, { "B", "back" }, { "BACK", "exit" } };
 	static const button again[] = { { "A", "link another" }, { "B", "back" }, { "BACK", "exit" } };
-	const linking_state *link = &v->link;
-	int waiting = link->step == LINKING_CODE, linked = link->step == LINKING_IDLE && link->user[0];
-	const proteus *shape = him(waiting ? SERPENT : link->step == LINKING_BUSY ? LEOPARD
-		: link->step == LINKING_FAILED ? WATER : MAN);
-	char line[100];
-	int i;
+	static const button with_discord[][4] = { { { "X", "discord" }, { "A", "link another" }, { "B", "back" } },
+		{ { "X", "hide it" }, { "A", "link another" }, { "B", "back" } }, { { "X", "show it" }, { "A", "link another" }, { "B", "back" } } };
+	const harbor_state *link = &v->link.harbor;
+	const here_seen *seen = &link->seen;
+	int linked = link->step == HARBOR_IDLE && link->user[0];
+	int code = link->step == HARBOR_CODE, discord = linked && seen->discord == DISCORD_CODE;
+	const proteus *shape = him(code || discord ? SERPENT : link->step == HARBOR_BUSY ? LEOPARD
+		: link->step == HARBOR_FAILED ? WATER : MAN);
+	char line[120];
+	int i, y;
 
-	picture(shape, waiting ? -5 : -4, waiting ? 3 : 1, 0, 0);
-	if (waiting)
+	picture(shape, code || discord ? -5 : -4, code || discord ? 3 : 1, 0, 0);
+	if (code || discord)
 		slot(240, 304, proteus_ground(shape));
 	beard(shape);
-	if (linked)
+	if (linked && !discord)
 		hands(shape, 1, 8, -26);
-	text(LEFT, 150, FACE_NAME, FOAM, "harbor");
+	text(LEFT, 150, FACE_NAME, FOAM, discord ? "discord" : "harbor");
 	rule(352);
-	if (waiting)
+	if (code || discord)
 	{
-		text_fit(LEFT, 178, ROOM, FACE_TEXT, 3, FOAM, "on your phone or pc go to");
-		text_fit(LEFT, 202, ROOM, FACE_ACTION, 3, AMBER, "xboxhomebrew.store/account");
-		text_fit(LEFT, 226, ROOM, FACE_TEXT, 3, FOAM, "sign in n type this in:");
-		snprintf(line, sizeof(line), "%.3s", link->code);
-		i = (int)text(LEFT, 294, FACE_CODE, INK, line);
-		text(i + 20, 294, FACE_CODE, INK, link->code + strlen(line));
-		snprintf(line, sizeof(line), "waiting for you%.*s", (int)(clock_now / 500 % 4), "...");
-		text(LEFT, 334, FACE_TEXT, FOAM, line);
-		text_fit(LEFT, 376, ROOM, FACE_QUIET, 2, QUIET, "the code is good for ten minutes");
+		text_fit(LEFT, 178, ROOM, FACE_TEXT, 3, FOAM, code || !seen->by_bot ? "on your phone or pc go to" : "on our discord server type");
+		text_fit(LEFT, 202, ROOM, FACE_ACTION, 3, AMBER, code ? "xboxhomebrew.store/account" : seen->by_bot ? "/link" : "discord.com/activate");
+		text_fit(LEFT, 226, ROOM, FACE_TEXT, 3, FOAM, discord && seen->by_bot ? "n put this in as the code:" : "sign in n type this in:");
+		big_code(294, code ? link->code : seen->code);
+		waiting(334);
+		text_fit(LEFT, 376, ROOM, FACE_QUIET, 2, QUIET, code || seen->by_bot ? "the code is good for ten minutes" : "then discord shows when ur on here");
 		finish(stop, 1);
 		return;
 	}
-	if (link->step == LINKING_BUSY)
+	if (link->step == HARBOR_BUSY)
 	{
 		text_fit(LEFT, 196, ROOM, FACE_BIG, 1, AMBER, "hold on");
 		sentence(224, link->words);
 		finish(stop, 1);
 		return;
 	}
-	if (link->step == LINKING_FAILED)
+	if (link->step == HARBOR_FAILED)
 	{
 		text_fit(LEFT, 196, ROOM, FACE_BIG, 1, AMBER, "he got away");
 		sentence(224, link->words);
 	}
+	else if (linked && link->gone)
+	{
+		text_fit(LEFT, 196, ROOM, FACE_BIG, 1, AMBER, "not linked any more");
+		text_fit(LEFT, 226, ROOM, FACE_TEXT, 3, FOAM, "the website took this xbox off.");
+		text_fit(LEFT, 248, ROOM, FACE_TEXT, 3, FOAM, "A links it again");
+	}
 	else if (linked)
 	{
-		text_fit(LEFT, 196, ROOM, FACE_BIG, 1, AMBER, "linked");
-		text_fit(LEFT, 226, ROOM, FACE_NAME, 4, FOAM, link->user);
-		text_fit(LEFT, 262, ROOM, FACE_TEXT, 3, FOAM, "your friends, records n maps are on");
-		text_fit(LEFT, 284, ROOM, FACE_TEXT, 3, FOAM, "harbor.xboxhomebrew.store");
-		snprintf(line, sizeof(line), "key %s%s%s", link->key, link->name[0] ? ", " : "", link->name);
-		text_fit(LEFT, 326, ROOM, FACE_QUIET, 3, AMBER, line);
+		text_fit(LEFT, 186, ROOM, FACE_NAME, 4, AMBER, link->user);
+		if (seen->discord == DISCORD_WRONG)
+			sentence(216, seen->words);
+		else
+			text_fit(LEFT, 212, ROOM, FACE_TEXT, 3, FOAM, discord_line(seen, line, sizeof(line)));
+		if (seen->discord == DISCORD_WRONG)
+			;
+		else if (seen->on)
+		{
+			snprintf(line, sizeof(line), seen->on == 1 ? "1 friend is on" : "%d friends r on", seen->on);
+			text_fit(LEFT, 242, ROOM, FACE_ACTION, 2, AMBER, line);
+			for (i = 0, y = 264; i < HERE_FRIENDS && i < seen->on && y < (seen->event[0] ? 320 : 332); i++, y += 21)
+			{
+				const here_friend *one = &seen->friends[i];
+
+				snprintf(line, sizeof(line), "%s: %s%s%s", one->name, one->game, one->open ? ", u can join" : one->text[0] ? ", " : "", one->open ? "" : one->text);
+				text_fit(LEFT, y, ROOM, FACE_TEXT, 3, FOAM, line);
+			}
+		}
+		else
+		{
+			text_fit(LEFT, 250, ROOM, FACE_TEXT, 3, FOAM, "your friends, records n maps are on");
+			text_fit(LEFT, 272, ROOM, FACE_TEXT, 3, FOAM, "harbor.xboxhomebrew.store");
+			if (seen->unread)
+			{
+				snprintf(line, sizeof(line), seen->unread == 1 ? "1 new message there" : "%d new messages there", seen->unread);
+				text_fit(LEFT, 302, ROOM, FACE_TEXT, 3, AMBER, line);
+			}
+		}
+		if (seen->event[0])
+		{
+			if (seen->event_minutes)
+				snprintf(line, sizeof(line), "in %d min: %s", seen->event_minutes, seen->event);
+			else
+				snprintf(line, sizeof(line), "on now: %s", seen->event);
+			text_fit(LEFT, 340, ROOM, FACE_QUIET, 2, AMBER, line);
+		}
 	}
 	else
 	{
@@ -710,10 +794,15 @@ static void draw_account(void)
 	}
 	if (link->user[0] && !linked)
 		snprintf(line, sizeof(line), "still linked to %s", link->user);
+	else if (linked)
+		snprintf(line, sizeof(line), "key %s%s%s", link->key, link->name[0] ? ", " : ". unlink it on the website", link->name);
 	else
-		snprintf(line, sizeof(line), "%s", linked ? "unlink it on xboxhomebrew.store/account" : "it works fine without one too");
+		snprintf(line, sizeof(line), "it works fine without one too");
 	text_fit(LEFT, 376, ROOM, FACE_QUIET, 2, QUIET, line);
-	finish(link->user[0] ? again : link_it, 3);
+	if (linked && !link->gone && (seen->discord == DISCORD_NONE || seen->discord == DISCORD_WRONG || (seen->discord == DISCORD_LINKED && seen->shown != SHOWN_CANNOT)))
+		finish(with_discord[seen->discord != DISCORD_LINKED ? 0 : seen->shown == SHOWN_YES ? 1 : 2], 3);
+	else
+		finish(link->user[0] ? again : link_it, 3);
 }
 
 /* ---------- patches from other people */

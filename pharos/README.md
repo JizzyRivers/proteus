@@ -17,7 +17,7 @@ proteus as a whole dash. the lighthouse, it shows u everything thats on the isla
 - **mods**: BACK on a game (its in the line at the bottom), then mods. dx versions, crystal edition, jays patches n trainers, all switches in one list, only what fits ur version. put it in n the game starts like that, all off n its ur own again. works in a folder n in a `.cci` / `.iso`. jays whole collection n newer dx builds come in over the cable. got nomad on there w patches already? it uses those. [docs/PATCHES.md](../docs/PATCHES.md)
 - **skins**: one text file n whatever pngs u want, it changes while u save it over ftp. [docs/SKINS.md](../docs/SKINS.md)
 - a file manager: copy, move, rename, delete, new folders, across drives. it never writes over something thats there
-- START is the back room: look for new things, files, u pick one, the disc, restart, turn off, n the settings: skin, screen saver, ftp, clock from the net, fan, front light, eeprom backup, clear the caches. harbor says whos xbox it is. drives, temps n the address r in there too
+- START is the back room: look for new things, files, u pick one, the disc, restart, turn off, n the settings: skin, screen saver, ftp, clock from the net, fan, front light, eeprom backup, clear the caches. harbor links this xbox n ur discord, n shows which friends r on. drives, temps n the address r in there too
 
 out of the box it looks like greek pots: dark clay, light clay, a pot for every kind of thing n an eye that lets a vine grow around the box art. all of it is drawn by code (`src/pottery.c`), keep it like that n keep it calm
 
@@ -33,7 +33,7 @@ on a real xbox (64 mb, cerbios): 1532 things found, the list is there in 0.2 sec
 
 - **preview videos.** theyre xmv n nxdk has no player for that. this is the big one
 - music, n names for the saves (the game menu opens the folder)
-- friends n whos playin wat, from [harbor](https://harbor.xboxhomebrew.store). START only shows whos xbox it is there so far, nomad does the linkin
+- friends n whos playin wat, from [harbor](https://harbor.xboxhomebrew.store). START, harbor has the ones that r on. msgs u still read on the website
 - emulators that want somethin else than a file name (mame n friends)
 
 ## build it

@@ -6,7 +6,7 @@ MODS.C: see mods.h */
 #include "fetch.h"
 #include "files.h"
 #include "update.h"
-#include "online/platform_nxdk.h"
+#include "harbor.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -16,7 +16,7 @@ mods_state mods;
 patch_sheet mods_sheet;
 
 static recomp list[RECOMPS];
-static int recomps, loaded, lucky;
+static int recomps, loaded;
 static patch_game game;
 static char folder[PATH_SIZE], name[PATCH_NAME], patches[PATH_SIZE];
 static int of_update;
@@ -151,26 +151,17 @@ static const char *apply(void)
 
 static int find_host(const char *host, int port, unsigned char address[4])
 {
-	np_address found;
-
-	if (mods.stop || !nxdk_find(host, (uint16_t)port, &found))
-		return 0;
-	memcpy(address, found.ip, 4);
-	return 1;
+	return !mods.stop && harbor_find(host, port, address);
 }
-
-static void luck(unsigned char *to, int size) { nxdk_random(NULL, to, size); }
-
-void mods_stir(void) { nxdk_random_stir(); }
 
 static volatile int fetched;
 
-static int get(const char *link, const char *path) { return !fetch_file(link, path, find_host, luck, &fetched, &mods.stop); }
+static int get(const char *link, const char *path) { return !fetch_file(link, path, find_host, harbor_luck, &fetched, &mods.stop); }
 
 /* the percent is where fetch.c puts it, n mods.percent is an int like that */
 static const char *fetch(const char *link, const char *path)
 {
-	return fetch_file(link, path, find_host, luck, (volatile int *)&mods.percent, &mods.stop);
+	return fetch_file(link, path, find_host, harbor_luck, (volatile int *)&mods.percent, &mods.stop);
 }
 
 /* Jay's whole collection. It replaces the one that was got before, and only when all of it is there */
@@ -240,11 +231,6 @@ static DWORD WINAPI work(LPVOID nothing)
 
 	(void)nothing;
 	mods.words[0] = 0;
-	if (mods.what >= MODS_JAY && !lucky)
-	{
-		nxdk_random_start();
-		lucky = 1;
-	}
 	wrong = mods.what == MODS_OPEN ? open_game() : mods.what == MODS_APPLY ? apply() : mods.what == MODS_JAY ? get_jay() : get_newer();
 	if (wrong)
 		snprintf(mods.words, sizeof(mods.words), "%s", wrong);

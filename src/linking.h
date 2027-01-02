@@ -1,33 +1,24 @@
 /* SPDX-License-Identifier: BSD-2-Clause OR CC0-1.0
 
-LINKING.H: links this Xbox to its owner's account on Harbor, the
-online side of xboxhomebrew.store. It does its work in a thread of its own; main.c draws what it says here. */
+LINKING.H: nomad's network: what is out, the updates, and files for patches, in a
+thread of its own; main.c draws what it says here. Harbor has the other half (harbor.h). */
 
 #ifndef LINKING_H
 #define LINKING_H
 
-enum
-{
-	LINKING_IDLE,      /* user: whose Xbox it is, "" if it is not linked */
-	LINKING_BUSY,      /* words: what it is doing */
-	LINKING_CODE,      /* code: to type in on the website */
-	LINKING_FAILED     /* words: why */
-};
+#include "harbor.h"
 
 typedef struct linking_state
 {
-	int step;
-	char user[64], code[8], words[80];
-	char name[40], key[5];		/* what this Xbox is called, and its key's name on the website: "" if none */
+	harbor_state harbor;
 	char getting[60];		/* what it gets for an update: the folder of a recomp or "proteus 0.9.7", "" while it gets none */
 	int got;			/* how much of it, in percent: -1 if nobody knows */
 	char trouble[80];		/* why there is no network, "" while there is one or nobody has looked */
 } linking_state;
 
-/* reads who it is linked to, from E: */
-void linking_look(void);
-void linking_start(void);
-/* it goes back to LINKING_IDLE, a moment later */
+/* first of all, when E: is there: reads who it is linked to, and harbor.h starts */
+void linking_open(const char *version);
+/* stops getting a file */
 void linking_stop(void);
 void linking_get(linking_state *state);
 /* asks the store what is out, and the repos of the games, in the background. 0: there is no cable, or it

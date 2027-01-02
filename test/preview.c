@@ -171,21 +171,56 @@ int main(int count, char **words)
 	shot(&v, "error", 1000);
 	v.screen = ACCOUNT, v.outcome = NOTHING;
 	shot(&v, "account", 1000);
-	v.link.step = LINKING_BUSY;
-	snprintf(v.link.words, sizeof(v.link.words), "asking harbor for a code");
+	v.link.harbor.step = HARBOR_BUSY;
+	snprintf(v.link.harbor.words, sizeof(v.link.harbor.words), "asking harbor for a code");
 	shot(&v, "account_busy", 1000);
-	v.link.step = LINKING_CODE;
-	snprintf(v.link.code, sizeof(v.link.code), "WMWQGM");
+	v.link.harbor.step = HARBOR_CODE;
+	snprintf(v.link.harbor.code, sizeof(v.link.harbor.code), "WMWQGM");
 	shot(&v, "account_code", 1500);
-	v.link.step = LINKING_FAILED;
-	snprintf(v.link.words, sizeof(v.link.words), "this version cannot link yet, get the newest one");
+	v.link.harbor.step = HARBOR_FAILED;
+	snprintf(v.link.harbor.words, sizeof(v.link.harbor.words), "this version cannot link yet, get the newest one");
 	shot(&v, "account_failed", 1000);
-	v.link.step = LINKING_IDLE;
-	snprintf(v.link.user, sizeof(v.link.user), "SomebodyWithAVeryLongName WWWWW");
-	snprintf(v.link.key, sizeof(v.link.key), "TL6J");
-	snprintf(v.link.name, sizeof(v.link.name), "Living room");
+	v.link.harbor.step = HARBOR_IDLE;
+	snprintf(v.link.harbor.user, sizeof(v.link.harbor.user), "SomebodyWithAVeryLongName WWWWW");
+	snprintf(v.link.harbor.key, sizeof(v.link.harbor.key), "TL6J");
+	snprintf(v.link.harbor.name, sizeof(v.link.harbor.name), "Living room");
 	shot(&v, "account_linked", 1000);
-	snprintf(v.link.name, sizeof(v.link.name), "WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW");
+	{
+		here_seen *seen = &v.link.harbor.seen;
+		int i;
+
+		seen->discord = DISCORD_NONE;
+		seen->unread = 2;
+		shot(&v, "discord_none", 1000);
+		seen->discord = DISCORD_CODE;
+		strcpy(seen->code, "WMWQ-GMWW");
+		shot(&v, "discord_web", 1500);
+		seen->by_bot = 1;
+		strcpy(seen->code, "WMWQGM");
+		shot(&v, "discord_bot", 1500);
+		seen->discord = DISCORD_WRONG;
+		strcpy(seen->words, "That Discord account belongs to another account here");
+		shot(&v, "discord_wrong", 1000);
+		seen->discord = DISCORD_LINKED, seen->shown = SHOWN_YES;
+		strcpy(seen->discord_name, "somebody_with_a_long.name");
+		for (i = 0; i < HERE_FRIENDS; i++)
+		{
+			snprintf(seen->friends[i].name, HERE_NAME, i ? "bob%d" : "WWWWWWWWWWWWWWWWWWWW", i);
+			strcpy(seen->friends[i].game, i == 1 ? "Proteus Pharos" : "TimeSplitters DX");
+			strcpy(seen->friends[i].text, i == 2 ? "Co-op, The Silent Cartographer" : "");
+			seen->friends[i].open = i == 0 || i == 3;
+		}
+		seen->on = 9;
+		strcpy(seen->event, "friday fight night"), seen->event_minutes = 12;
+		shot(&v, "discord_friends", 1000);
+		seen->on = 1, seen->event_minutes = 0, seen->shown = SHOWN_ASK;
+		shot(&v, "discord_one", 1000);
+		v.link.harbor.gone = 1;
+		shot(&v, "account_gone", 1000);
+		v.link.harbor.gone = 0;
+		memset(seen, 0, sizeof(*seen));
+	}
+	snprintf(v.link.harbor.name, sizeof(v.link.harbor.name), "WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW");
 	shot(&v, "account_long", 1000);
 	{
 		static patch_game games[12];
@@ -193,7 +228,7 @@ int main(int count, char **words)
 		static const char *const labels[7] = { "480i fix", "720p", "720p, Silverrock", "widescreen", "60 FPS", "Header Edit - Limit RAM 64MB", "WWWWWWWW MMMMMMMM WWWWWWWWW MMMMMMMM WWWWWWWWW" };
 
 		v.patch_game = games;
-		v.link.step = LINKING_IDLE;
+		v.link.harbor.step = HARBOR_IDLE;
 		v.screen = STOCK, v.resting = 0;
 		shot(&v, "stock", 1000);
 		v.resting = 3;

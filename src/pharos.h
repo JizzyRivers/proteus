@@ -50,6 +50,8 @@ typedef struct
 	int doing_percent, doing_stop;	/* -1: no idea how far. stop: B does that */
 	/* a question over everything else: A yes, B no */
 	const char *ask, *ask_words;
+	/* a code to type in somewhere else, over everything: B stops it */
+	const char *code, *code_title, *code_words;
 	int saver;				/* only his eye, on black */
 	char clock[10];
 	char address[20];			/* "" while there is no network */

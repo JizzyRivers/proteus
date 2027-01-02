@@ -38,7 +38,8 @@ typedef struct
 	const char *what;
 	float grip;				/* 1, going to 0 while B is held */
 	int muted;
-	linking_state link;		/* the account on xboxhomebrew.store */
+	linking_state link;		/* the network, n the account on xboxhomebrew.store */
+	char news_line[HERE_NEWS];	/* a friend's room, a game night, a message: for some seconds */
 	char room[24];			/* on the drive of the game */
 	/* patches from other people: how many there are, the games they are for, and
 	the one that is open */

@@ -621,6 +621,20 @@ static void question(void)
 	buttons(yes_no, 2);
 }
 
+static void code(void)
+{
+	static const button stop[] = { { "B", "stop" } };
+
+	rectangle(100, 150, 540, 310, INK);
+	rectangle(104, 154, 536, 306, INSET);
+	border(BORDER_MEANDER, 116, 524, 164, 10, 0, INK);
+	text_fit(124, 212, 392, FACE_TITLE, 1, dress.clay_words, v->code_title);
+	paragraph(124, 238, 392, 20, 2, FACE_TEXT, dress.clay_words, v->code_words);
+	text_fit(124, 292, 392, FACE_BIG, 1, dress.clay_red, v->code);
+	rectangle(0, BOTTOM + 9, WIDTH, HEIGHT, BAND);
+	buttons(stop, 1);
+}
+
 /* it goes round slowly, so nothing burns in */
 static void saver(uint32_t now)
 {
@@ -681,6 +695,8 @@ void pharos_draw(const pharos_view *what, uint32_t now)
 			buttons(do_it, 2);
 		else
 			buttons(file_keys, 4);
+		if (v->code)
+			code();
 		if (v->ask)
 			question();
 		return;

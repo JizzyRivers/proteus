@@ -15,10 +15,9 @@ and one gets the picture of the picked game, so neither ever holds up the list. 
 #include "console.h"
 #include "files.h"
 #include "ftp.h"
+#include "harbor.h"
 #include "manager.h"
 #include "mods.h"
-#include "online/link.h"
-#include "online/monocypher/monocypher.h"
 #include "pads.h"
 #include "remote.h"
 #include "settings.h"
@@ -752,6 +751,7 @@ static void quiet(void)
 		Sleep(10);
 	snprintf(words, sizeof(words), "waited %d. checking %d card %d work %d mods %d ftp %d watcher out %d", i, checking, card_busy, working.running, mods.busy, ftp_still_in(), watcher_out);
 	trail(LEAVE_FILE, words);
+	harbor_stop();
 	if (net_started)
 		nvnetdrv_stop();
 	net_started = net_there = 0;
@@ -1252,7 +1252,7 @@ static void next_skin(int way)
 
 /* ---------- the menus. What each line says is made again after every button */
 
-enum { MENU_MAIN, MENU_SETTINGS, MENU_FILES, MENU_GAME, MENU_MODS };
+enum { MENU_MAIN, MENU_SETTINGS, MENU_FILES, MENU_GAME, MENU_MODS, MENU_HARBOR };
 enum { MAIN_LOOK, MAIN_FILES, MAIN_SETTINGS, MAIN_HARBOR, MAIN_RANDOM, MAIN_DISC, MAIN_RESTART, MAIN_OFF, MAIN_ROWS };
 enum { SET_SKIN, SET_SAVER, SET_FTP, SET_PASSWORD, SET_LOCK, SET_CLOCK, SET_ZONE, SET_FAN, SET_LIGHT, SET_EEPROM, SET_CACHES, SET_ROWS };
 enum { FILE_PUT, FILE_COPY, FILE_MOVE, FILE_RENAME, FILE_FOLDER, FILE_DELETE, FILE_ALL, FILE_START, FILE_STOP, FILE_LEAVE, FILE_ROWS };
@@ -1313,36 +1313,91 @@ static void fill_mods(void)
 	now.menu_rows = k;
 }
 
-/* whose Xbox it is on Harbor, "" if nobody's. Nomad links it, and every program reads the same file */
-static char harbor_name[32];
+/* ---------- harbor: whose Xbox it is, their friends n their discord. harbor.c does the work */
 
-static void look_harbor(void)
+enum { HARBOR_XBOX, HARBOR_DISCORD, HARBOR_SHOW, HARBOR_FRIEND, HARBOR_NIGHT, HARBOR_NOTE };
+static harbor_state harbor;
+static int harbor_line[HERE_FRIENDS + 6];
+
+static const char *harbor_network(int wanted)
 {
-	link_account account;
-	char text[256];
-	const char *from;
-	uint32_t size;
-	int i = 0;
-	file in;
+	(void)wanted;		/* (the watcher is at it all the time) */
+	if (net_there)
+		return 0;
+	return !now.trouble || !strcmp(now.trouble, "asking the router") ? "" : now.trouble;
+}
 
-	harbor_name[0] = 0;
-	if (!drives_ready || !(in = file_open(LINK_FILE)))
-		return;
-	size = file_size(in);
-	if (size >= sizeof(text))
-		size = sizeof(text) - 1;
-	text[size] = 0;
-	if (file_read(in, text, size) && link_read(&account, text))
+static void fill_harbor(void)
+{
+	static char called[60], friends[HERE_FRIENDS][120], night[90], mail[60];
+	const here_seen *seen = &harbor.seen;
+	int k = 0, i, busy = harbor.step == HARBOR_BUSY;
+
+	now.menu_title = "harbor";
+	snprintf(called, sizeof(called), "%s%s%s. A links it again", harbor.key, harbor.name[0] ? ", " : "", harbor.name);
+	harbor_line[k] = HARBOR_XBOX;
+	rows[k++] = (pharos_row){ "this xbox", busy ? "one sec" : harbor.gone ? "not linked any more" : harbor.user[0] ? harbor.user : "not linked",
+		busy ? harbor.words : harbor.user[0] && !harbor.gone ? called : "A links it: friends, records n game nights, once for every game" };
+	if (harbor.user[0] && !harbor.gone && seen->discord != DISCORD_UNKNOWN && seen->discord != DISCORD_OFF)
 	{
-		/* (the font has ASCII only: one ? for each letter that is something else) */
-		for (from = account.user[0] ? account.user : account.id; *from && i < (int)sizeof(harbor_name) - 1; from++)
-			if ((*from & 0xC0) != 0x80)
-				harbor_name[i++] = *from & 0x80 ? '?' : *from;
-		harbor_name[i] = 0;
-		crypto_wipe(&account, sizeof(account));
+		harbor_line[k] = HARBOR_DISCORD;
+		rows[k++] = (pharos_row){ "discord", seen->discord == DISCORD_LINKED ? seen->discord_name : seen->discord == DISCORD_BUSY ? "one sec" : "not linked",
+			seen->discord == DISCORD_LINKED ? "unlink it on xboxhomebrew.store/account" : seen->discord == DISCORD_WRONG ? seen->words : "A links it" };
+		if (seen->discord == DISCORD_LINKED && seen->shown != SHOWN_CANNOT)
+		{
+			harbor_line[k] = HARBOR_SHOW;
+			rows[k++] = (pharos_row){ "show it on discord", seen->shown == SHOWN_YES ? "on" : "off",
+				seen->shown == SHOWN_ASK ? "discord asks u once if thats ok" : "what ur playin, for who sees ur profile" };
+		}
 	}
-	file_close(in);
-	crypto_wipe(text, sizeof(text));
+	for (i = 0; i < HERE_FRIENDS && i < seen->on; i++)
+	{
+		const here_friend *one = &seen->friends[i];
+
+		snprintf(friends[i], sizeof(friends[i]), "%s%s%s", one->open ? "has a room open, u can join" : "is on right now", one->text[0] ? ". " : "", one->text);
+		harbor_line[k] = HARBOR_FRIEND;
+		rows[k++] = (pharos_row){ one->name, one->game, friends[i] };
+	}
+	if (seen->event[0])
+	{
+		snprintf(night, sizeof(night), "%s, %s", seen->event, seen->event_game);
+		harbor_line[k] = HARBOR_NIGHT;
+		rows[k++] = (pharos_row){ "game night", seen->event_minutes ? "soon" : "on now", night };
+	}
+	if (seen->unread)
+	{
+		snprintf(mail, sizeof(mail), "%d", seen->unread);
+		harbor_line[k] = HARBOR_NOTE;
+		rows[k++] = (pharos_row){ "new messages", mail, "read em on harbor.xboxhomebrew.store" };
+	}
+	now.menu_rows = k;
+	if (now.menu_row >= k)
+		now.menu_row = k - 1;
+}
+
+static void do_harbor(void)
+{
+	const here_seen *seen = &harbor.seen;
+
+	switch (harbor_line[now.menu_row])
+	{
+	case HARBOR_XBOX: harbor_link(); break;
+	case HARBOR_DISCORD:
+		if (seen->discord == DISCORD_NONE || seen->discord == DISCORD_WRONG)
+			harbor_discord(HERE_START);
+		break;
+	case HARBOR_SHOW: harbor_discord(seen->shown == SHOWN_YES ? HERE_HIDE : seen->shown == SHOWN_NO ? HERE_SHOW : HERE_START); break;
+	}
+}
+
+/* a code is up: B stops it */
+static void stop_code(void)
+{
+	if (harbor.step == HARBOR_CODE)
+		harbor_cancel();
+	else
+		harbor_discord(HERE_STOP);
+	now.code = 0;
 }
 
 static void fill_menu(void)
@@ -1358,13 +1413,18 @@ static void fill_menu(void)
 		fill_mods();
 		return;
 	}
+	if (menu_which == MENU_HARBOR)
+	{
+		fill_harbor();
+		return;
+	}
 	if (menu_which == MENU_MAIN)
 	{
 		now.menu_title = "back room", now.menu_rows = MAIN_ROWS;
 		rows[MAIN_LOOK] = (pharos_row){ "look for new things", 0, "goes over all the drives again" };
 		rows[MAIN_FILES] = (pharos_row){ "files", 0, "copy, move, delete, rename" };
 		rows[MAIN_SETTINGS] = (pharos_row){ "settings", 0, "skins, ftp, fan, light, clock" };
-		rows[MAIN_HARBOR] = (pharos_row){ "harbor", harbor_name[0] ? harbor_name : "not linked", "friends, records n game nights" };
+		rows[MAIN_HARBOR] = (pharos_row){ "harbor", harbor.user[0] && !harbor.gone ? harbor.user : "not linked", "friends, discord n game nights" };
 		rows[MAIN_RANDOM] = (pharos_row){ "u pick one", 0, "goes to any game on this shelf" };
 		rows[MAIN_DISC] = (pharos_row){ "start the disc", 0, 0 };
 		rows[MAIN_RESTART] = (pharos_row){ "restart the xbox", 0, "back to the dash it starts with" };
@@ -1419,8 +1479,6 @@ static void open_menu(int which)
 {
 	menu_which = which;
 	now.menu_row = 0;
-	if (which == MENU_MAIN)
-		look_harbor();
 	fill_menu();
 }
 
@@ -1761,7 +1819,7 @@ static void do_main(void)
 	case MAIN_FILES: now.menu = 0; show_files("", 0); break;
 	case MAIN_SETTINGS: open_menu(MENU_SETTINGS); break;
 	case MAIN_HARBOR:
-		notice(harbor_name[0] ? "its all on harbor.xboxhomebrew.store" : "link it in nomad, the white button");
+		open_menu(MENU_HARBOR);
 		break;
 	case MAIN_RANDOM:
 		now.menu = 0;
@@ -1960,6 +2018,11 @@ static void press_menu(int button)
 			open_menu(MENU_GAME);
 			now.menu_row = GAME_MODS;
 		}
+		else if (menu_which == MENU_HARBOR)
+		{
+			open_menu(MENU_MAIN);
+			now.menu_row = MAIN_HARBOR;
+		}
 		else
 			now.menu = 0;
 		return;
@@ -1976,12 +2039,56 @@ static void press_menu(int button)
 			do_file();
 		else if (menu_which == MENU_MODS)
 			do_mods();
+		else if (menu_which == MENU_HARBOR)
+			do_harbor();
 		else
 			do_game();
 		break;
 	}
 	if (now.menu)
 		fill_menu();
+}
+
+/* once for every picture: harbor starts when E: is there, n says what is new */
+static void harbor_now(void)
+{
+	static int started, was;
+	static char code[20];
+	char words[HERE_NEWS];
+	const here_seen *seen = &harbor.seen;
+
+	if (!drives_ready)
+		return;
+	if (!started)
+	{
+		harbor_look();
+		harbor_start("pharos", VERSION, harbor_network);
+		started = 1;
+	}
+	harbor_get(&harbor);
+	if (harbor.step == HARBOR_FAILED && was != HARBOR_FAILED)
+		notice(harbor.words);
+	else if (!now.notice[0] && !now.saver && harbor_news(words, sizeof(words)))
+		notice(words);
+	was = harbor.step;
+	now.code = 0;
+	if (!now.menu || menu_which != MENU_HARBOR)
+		return;
+	if (harbor.step == HARBOR_CODE)
+	{
+		snprintf(code, sizeof(code), "%.3s %s", harbor.code, harbor.code + 3);
+		now.code_title = "xboxhomebrew.store/account";
+		now.code_words = "on ur phone or pc: sign in there n type this in. its good for ten minutes";
+		now.code = code;
+	}
+	else if (harbor.step == HARBOR_IDLE && seen->discord == DISCORD_CODE)
+	{
+		snprintf(code, sizeof(code), seen->by_bot ? "%.3s %s" : "%s%s", seen->code, seen->by_bot ? seen->code + 3 : "");
+		now.code_title = seen->by_bot ? "our discord server" : "discord.com/activate";
+		now.code_words = seen->by_bot ? "type /link there, w this as the code. its good for ten minutes" : "on ur phone or pc: type this in n say yes. then discord shows when ur on";
+		now.code = code;
+	}
+	fill_menu();
 }
 
 static DWORD touched;
@@ -1993,6 +2100,7 @@ static void tick(void)
 	static DWORD clocked;
 	DWORD time = GetTickCount();
 
+	harbor_now();
 	now.waiting = work_taken(), now.waiting_move = work_taken_what() == WORK_MOVE;
 	now.job = working.running ? &working : 0;
 	snprintf(login, sizeof(login), "xbox n %s", set.password);
@@ -2080,7 +2188,7 @@ static void press(int button)
 			stop_looking = 1;
 		return;
 	}
-	mods_stir();
+	harbor_touch();
 	if (mods.busy)
 	{
 		if (button == SDL_CONTROLLER_BUTTON_B)
@@ -2091,6 +2199,12 @@ static void press(int button)
 	if (now.ask)
 	{
 		press_ask(button);
+		return;
+	}
+	if (now.code)
+	{
+		if (button == SDL_CONTROLLER_BUTTON_B)
+			stop_code();
 		return;
 	}
 	if (now.gallery)
