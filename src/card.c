@@ -2,6 +2,17 @@
 
 CARD.C: see card.h. This is nxdk's own driver, with something behind it that needs to get at its insides */
 
+#ifdef CARD_TEST
+/* (make DEV=... with -DCARD_TEST=2: the card says no that many times first) */
+#include <xboxkrnl/xboxkrnl.h>
+static NTSTATUS no_card(BOOLEAN again, PVOID more)
+{
+	static int asked;
+
+	return !again && asked++ < CARD_TEST ? STATUS_UNSUCCESSFUL : PhyInitialize(again, more);
+}
+#define PhyInitialize no_card
+#endif
 #include "nvnetdrv.c"
 #include "card.h"
 

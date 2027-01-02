@@ -8,7 +8,7 @@ one like with automatic. What is saved stays like it is, n when nobody answers i
 #ifndef ADDRESS_H
 #define ADDRESS_H
 
-/* instead of nxNetInit(NULL), once. Takes up to 10 seconds. 0: it did not start */
+/* instead of nxNetInit(NULL), until it says yes. Takes up to 10 seconds. 0: the card did not start, n it can be called again */
 int address_start(void);
 int address_there(void);
 /* after address_start, with the cable in: looks if a router that was put in by hand is there, n asks for an

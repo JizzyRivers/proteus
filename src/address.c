@@ -7,6 +7,7 @@ ADDRESS.C: see address.h */
 #include <lwip/dhcp.h>
 #include <lwip/dns.h>
 #include <lwip/etharp.h>
+#include <lwip/mem.h>
 #include <lwip/netif.h>
 #include <lwip/netifapi.h>
 #include <lwip/tcpip.h>
@@ -19,12 +20,58 @@ extern struct netif *g_pnetif;
 static int by_hand;	/* what is in use now is what was put in by hand */
 enum { AGAIN = 60 * 1000 };
 
+/* Instead of nxdk's own. That one writes on the picture that XVideoSetFB was told about, n we (have to) give
+that one an address that only the video chip can use: one "netif_add failed" n the whole xbox hangs */
+void debugPrint(const char *format, ...)
+{
+	(void)format;
+}
+
+err_t nvnetif_init(struct netif *netif);
+
+/* The card said no the first time. Nxdk's start can not be called again then: lwip itself runs already, only
+its card is missing. So this is the second half of it, with a new start for the cable before it */
+static int card_only(const nxdk_network_config_sector_t *saved)
+{
+	ip4_addr_t ip = { 0 }, mask = { 0 }, router = { 0 };
+	ip_addr_t names = { 0 };
+
+	if (by_hand)
+	{
+		ip.addr = saved->manual.ip;
+		mask.addr = saved->manual.subnetMask;
+		router.addr = saved->manual.defaultGateway;
+	}
+	mem_free(g_pnetif->state);
+	g_pnetif->state = 0;
+	PhyInitialize(TRUE, NULL);
+	if (netifapi_netif_add(g_pnetif, &ip, &mask, &router, NULL, nvnetif_init, tcpip_input) != ERR_OK)
+		return 0;
+	netifapi_netif_set_default(g_pnetif);
+	netifapi_netif_set_up(g_pnetif);
+	if (!by_hand)
+		netifapi_dhcp_start(g_pnetif);
+	if (saved->dhcpFlags & NXDK_NETWORK_CONFIG_MANUAL_DNS)
+	{
+		names.type = IPADDR_TYPE_V4;
+		names.u_addr.ip4.addr = saved->manual.primaryDns;
+		if (names.u_addr.ip4.addr)
+			dns_setserver(0, &names);
+		names.u_addr.ip4.addr = saved->manual.secondaryDns;
+		if (names.u_addr.ip4.addr)
+			dns_setserver(1, &names);
+	}
+	return 1;
+}
+
 int address_start(void)
 {
 	nxdk_network_config_sector_t saved;
 
-	by_hand = nxLoadNetworkConfig(&saved) && saved.dhcpFlags & NXDK_NETWORK_CONFIG_MANUAL_IP;
-	return nxNetInit(NULL) != -1;
+	if (!nxLoadNetworkConfig(&saved))
+		return 0;
+	by_hand = !!(saved.dhcpFlags & NXDK_NETWORK_CONFIG_MANUAL_IP);
+	return g_pnetif ? card_only(&saved) : nxNetInit(NULL) != -1;
 }
 
 int address_there(void)

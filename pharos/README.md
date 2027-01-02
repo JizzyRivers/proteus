@@ -4,14 +4,14 @@ proteus as a whole dash. the lighthouse, it shows u everything thats on the isla
 
 **super early.** its the `Pharos` zip in the [releases](https://github.com/JizzyRivers/proteus/releases), everything in it goes in a folder like `E:\Apps\Pharos`. it starts like any other app, keep ur own dash as the one the xbox boots into. it dont update itself yet
 
-**known problem:** once, after a restart on a real xbox, it came back w no network n i dont know why yet. it tries to fix that by itself now, but it hasnt happened again so thats not proven. if u see it turn the xbox off n on n tell me. the error 21 when u restarted right after it looked for new things should be fixed: 14 restarts in a row at the worst moment n all of em came back
+**known problem:** a few times, after a restart on a real xbox, it came back w no network or didnt come back at all. found one reason: when the network card said no at the start, the error message about it froze the whole xbox, n nothing tried again. both r fixed (only tested in xemu, so idk yet if that was all of it). if u see it turn the xbox off n on n tell me. the error 21 when u restarted right after it looked for new things should be fixed: 14 restarts in a row at the worst moment n all of em came back
 
 ## wat works
 
 - looks thru E: F: G: n up for games, homebrew, emulators n apps by itself, no shortcuts to make. it remembers the list after that
 - the `_resources` art packs, the ones [XBMC4Gamers](https://github.com/Rocky5/XBMC4Gamers) uses: poster, the games own fan art (blurry n dark) behind everything, year n rating in the list. **Y** is the info page: synopsis, stars, esrb, then genre, makers, players n online, then every picture there is. left n right go thru em. dont like it behind the list? settings, the games' own art, off
 - **videos**: stay on a game for a sec n its video plays, w sound. **Y** has it big. it takes the ones of the dragon dashboard (`Apps\Dragon\- Dragon Media`, on any drive) or a `FolderArt.xmv` / `_resources\media\preview.xmv` in the games own folder. START, settings, videos: on, no sound, off
-- **missing art**: settings, get missing art. it looks up games that have no `_resources` on [rocky5's](https://github.com/Rocky5/XBMC4Gamers) artwork server n puts their pack next to em, the one ur on first. off till u turn it on, n it never touches art thats there already
+- **missing art**: settings, get missing art. it looks up games that have no `_resources` on [rocky5's](https://github.com/Rocky5/XBMC4Gamers) artwork server n puts their pack next to em, the one ur on first. off till u turn it on, n it never touches art thats there already (rocky5 said linkin to it is cool)
 - **the store**: START, store. everything on [xboxhomebrew.store](https://xboxhomebrew.store), by kind or search, A puts it on a drive n its on ur shelf right away. same one as in nomad, [more here](../README.md#the-store)
 - opens an emulator n shows whats in it, w every kind of art thats in there: box, 3d box, cart, titles, screens n so on
 - starts the game straight in the emulator, for the ones that take that (it checks). quit n ur back in pharos on that game

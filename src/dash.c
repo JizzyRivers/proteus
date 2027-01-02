@@ -233,8 +233,19 @@ static int watcher(void *unused)
 				/* (when that does not answer it goes on asking by itself) */
 				net_started = address_start();
 				asked = 1;
+				trail(START_FILE, net_started ? "the network card runs" : "the network card did not start");
 			}
-			else if (net_started && !checked && address_there())
+			else if (!net_started)
+			{
+				/* (every 6 seconds. Without this it stayed off until the xbox was turned off) */
+				now.trouble = "the network card does not start";
+				if (++lost % 12 == 0 && !going)
+				{
+					net_started = address_start();
+					trail(START_FILE, net_started ? "the network card runs now" : "the network card did not start again");
+				}
+			}
+			else if (!checked && address_there())
 			{
 				/* (an address by hand that is for another network) */
 				address_check(&going);
@@ -244,7 +255,7 @@ static int watcher(void *unused)
 			{
 				/* (every 6 seconds, n every third time the cable gets a new start) */
 				now.trouble = "the router does not answer";
-				if (net_started && ++lost % 12 == 0)
+				if (++lost % 12 == 0)
 				{
 					char words[240];
 
