@@ -18,7 +18,7 @@ static const struct { const char *word; size_t place; int least, most; } numbers
 	{ "ftp", offsetof(settings, ftp), 0, 1 }, { "open_c", offsetof(settings, open_c), 0, 1 },
 	{ "art", offsetof(settings, art), 0, 1 }, { "get_art", offsetof(settings, get_art), 0, 1 }, { "videos", offsetof(settings, film), 0, FILM_WAYS - 1 },
 	{ "saver", offsetof(settings, saver), 0, 60 }, { "fan", offsetof(settings, fan), 0, 100 },
-	{ "light", offsetof(settings, light), 0, LIGHTS - 1 }, { "net_clock", offsetof(settings, net_clock), 0, 1 },
+	{ "light", offsetof(settings, light), 0, LIGHTS - 1 }, { "net_clock", offsetof(settings, net_clock), 0, 1 }, { "update", offsetof(settings, update), 0, 1 },
 	{ "zone", offsetof(settings, zone), -12 * 60, ZONE_OF_XBOX }
 };
 enum { NUMBERS = sizeof(numbers) / sizeof(numbers[0]) };
@@ -27,7 +27,7 @@ void settings_plain(settings *out)
 {
 	memset(out, 0, sizeof(*out));
 	strcpy(out->password, "xbox");
-	out->ftp = out->net_clock = out->art = 1;
+	out->ftp = out->net_clock = out->art = out->update = 1;
 	out->film = FILM_LOUD;
 	out->saver = 5;
 	out->zone = ZONE_OF_XBOX;

@@ -1,7 +1,8 @@
 #!/bin/sh
 # Makes out/Proteus-<version>.zip (nomad) n out/Pharos-<its version>.zip: both with the recomps
 # that are ok to share. Nothing gets published, that is up to u. Every proteus gets it by itself then:
-# the release has to be v<version> with this zip in it, called like it is. The one of pharos goes in the same release.
+# the release has to be v<version> with this zip in it, called like it is. The one of pharos goes in the same release,
+# every pharos from 0.4.1 on gets it by the version in its name. (a tag without the v: the store says nothin on discord)
 #   ./release.sh [folder of another recomp, with its recomp.ini] ...
 set -e
 cd "$(dirname "$0")"

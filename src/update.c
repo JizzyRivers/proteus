@@ -551,6 +551,23 @@ int update_waiting(const char *game, char name[UPDATE_NAME])
 /* the version it has got: when that one says it is another, it does not get it again and again */
 #define SELF_NOTE "updated.txt"
 
+/* its zip in that release, and the version in the name of it. Nomad and pharos are in one release, and the tag is
+only the version of nomad */
+static int find_self(const char *answer, const char *name, char zip[80], char version[NEWEST_VERSION])
+{
+	char pattern[60];
+	size_t before = strlen(name) + 1, length;
+
+	if (snprintf(pattern, sizeof(pattern), "%s-*.zip", name) >= (int)sizeof(pattern) || !find_file(answer, pattern, zip, 80))
+		return 0;
+	length = strlen(zip) - before - 4;
+	if (!length || length >= NEWEST_VERSION)
+		return 0;
+	memcpy(version, zip + before, length);
+	version[length] = 0;
+	return 1;
+}
+
 int update_fetch_self(const char *folder, const char *repo, const char *name, const char *version, update_get get)
 {
 	char path[PATH_SIZE], zip[PATH_SIZE], note[PATH_SIZE], link[LINK], tag[60], its[NEWEST_VERSION], is[80];
@@ -563,7 +580,8 @@ int update_fetch_self(const char *folder, const char *repo, const char *name, co
 		&& put(note, sizeof(note), folder, SELF_NOTE);
 	if (!good)
 		return 0;
-	good = get(link, path) && (answer = all_of(path, ANSWER)) && read_tag(answer, tag, its) && newest_newer(its, version);
+	good = get(link, path) && (answer = all_of(path, ANSWER)) && read_tag(answer, tag, its)
+		&& find_self(answer, name, is, its) && newest_newer(its, version);
 	if (good && (had = all_of(note, 100)))
 	{
 		good = strcmp(had, its) != 0;
@@ -576,8 +594,6 @@ int update_fetch_self(const char *folder, const char *repo, const char *name, co
 			return 1;
 		}
 	}
-	snprintf(is, sizeof(is), "%s-%s.zip", name, its);
-	good = good && has_file(answer, is);
 	free(answer);
 	file_delete(path);
 	if (!good)

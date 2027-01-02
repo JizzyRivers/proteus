@@ -21,6 +21,7 @@ typedef struct
 	int saver;			/* minutes, 0 never */
 	int fan;			/* percent, 0: the xbox does it itself */
 	int light;
+	int update;			/* 1: looks for a newer pharos after a start */
 	int net_clock, zone;		/* minutes before (+) or after london */
 } settings;
 

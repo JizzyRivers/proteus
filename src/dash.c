@@ -23,9 +23,11 @@ and one gets the picture of the picked game, so neither ever holds up the list. 
 #include "movie.h"
 #include "pads.h"
 #include "remote.h"
+#include "renewal.h"
 #include "settings.h"
 #include "shopping.h"
 #include "skin.h"
+#include "update.h"
 
 #include <SDL.h>
 #include <SDL_image.h>
@@ -1109,9 +1111,10 @@ static void quiet(void)
 	working.stop = 1;
 	movie_end();
 	artist_stop(1);
+	renewal_stop();
 	mods.stop = shopping.stop = 1;
 	ftp_open(0);
-	for (i = 0; i < 800 && (checking || card_busy || working.running || mods.busy || shopping.busy || film_busy || artist.busy || ftp_still_in() || !drives_ready
+	for (i = 0; i < 800 && (checking || card_busy || working.running || mods.busy || shopping.busy || film_busy || artist.busy || renewal.busy || ftp_still_in() || !drives_ready
 		|| (now.looking && !look_done && !open_done) || (!watcher_out && i < 300)); i++)
 		Sleep(10);
 	snprintf(words, sizeof(words), "waited %d. checking %d card %d work %d mods %d ftp %d watcher out %d", i, checking, card_busy, working.running, mods.busy, ftp_still_in(), watcher_out);
@@ -1623,7 +1626,7 @@ static void next_skin(int way)
 
 enum { MENU_MAIN, MENU_SETTINGS, MENU_FILES, MENU_GAME, MENU_MODS, MENU_HARBOR };
 enum { MAIN_LOOK, MAIN_FILES, MAIN_STORE, MAIN_SETTINGS, MAIN_HARBOR, MAIN_RANDOM, MAIN_DISC, MAIN_RESTART, MAIN_OFF, MAIN_ROWS };
-enum { SET_SKIN, SET_ART, SET_GET, SET_FILM, SET_SAVER, SET_FTP, SET_PASSWORD, SET_LOCK, SET_CLOCK, SET_ZONE, SET_FAN, SET_LIGHT, SET_EEPROM, SET_CACHES, SET_ROWS };
+enum { SET_SKIN, SET_ART, SET_GET, SET_FILM, SET_SAVER, SET_FTP, SET_PASSWORD, SET_LOCK, SET_UPDATE, SET_CLOCK, SET_ZONE, SET_FAN, SET_LIGHT, SET_EEPROM, SET_CACHES, SET_ROWS };
 enum { FILE_PUT, FILE_COPY, FILE_MOVE, FILE_RENAME, FILE_FOLDER, FILE_DELETE, FILE_ALL, FILE_START, FILE_STOP, FILE_LEAVE, FILE_ROWS };
 enum { GAME_START, GAME_MODS, GAME_FAVOURITE, GAME_ART, GAME_FILES, GAME_SAVES, GAME_ROWS };
 enum { MODS_PUT = PATCH_ROWS, MODS_GET, MODS_LOOK, MODS_OTHER, MODS_LINES = PATCH_ROWS + 6 };
@@ -1816,6 +1819,7 @@ static void fill_menu(void)
 		rows[SET_FTP] = (pharos_row){ "ftp server", set.ftp ? "on" : "off", "so a pc can put things on here" };
 		rows[SET_PASSWORD] = (pharos_row){ "ftp password", set.password, "the user is xbox" };
 		rows[SET_LOCK] = (pharos_row){ "drive C", set.open_c ? "open" : "locked", "locked: nobody breaks the system by accident" };
+		rows[SET_UPDATE] = (pharos_row){ "new versions", set.update ? "on" : "off", "looks for a newer pharos after a start. it asks before it puts it in" };
 		rows[SET_CLOCK] = (pharos_row){ "clock from the net", set.net_clock ? "on" : "off", "asks pool.ntp.org after a start" };
 		rows[SET_ZONE] = (pharos_row){ "time zone", zone_words, 0 };
 		rows[SET_FAN] = (pharos_row){ "fan", fan_words, "at 75 degrees it goes back to auto by itself" };
@@ -1858,6 +1862,7 @@ static void open_menu(int which)
 }
 
 static void (*when_yes)(void);
+static DWORD ask_since;	/* one that comes up by itself: the buttons count a moment later. 0: somebody pressed for it */
 static void open_store(void);
 
 static void ask(const char *title, const char *words, void (*yes)(void))
@@ -1868,11 +1873,14 @@ static void ask(const char *title, const char *words, void (*yes)(void))
 	snprintf(kept[1], sizeof(kept[1]), "%s", words);
 	now.ask = kept[0], now.ask_words = kept[1];
 	when_yes = yes;
+	ask_since = 0;
 }
 
 static void press_ask(int button)
 {
 	if (button != SDL_CONTROLLER_BUTTON_A && button != SDL_CONTROLLER_BUTTON_B)
+		return;
+	if (ask_since && GetTickCount() - ask_since < 700)
 		return;
 	now.ask = 0;
 	if (button == SDL_CONTROLLER_BUTTON_A)
@@ -2129,6 +2137,62 @@ static void go_clean(void)
 		cleaner(0);
 }
 
+/* ---------- a newer pharos. It gets it by itself, n asks before it puts it in */
+
+static int renew_tries, renew_later;	/* later: it asked, once for every start is enough */
+static DWORD renew_time;
+
+static void renew_yes(void)
+{
+	char self[PATH_SIZE];
+
+	if (mods.busy || shopping.busy || !may_leave())
+	{
+		if (mods.busy || shopping.busy)
+			notice("one thing at a time, its still busy");
+		renew_later = 0;
+		return;
+	}
+	notice("puttin the new one in, leave it on");
+	pharos_draw(&now, GetTickCount());
+	show();
+	if (!update_take_self("D:"))
+	{
+		notice("that did not work. the one u have stays");
+		return;
+	}
+	snprintf(self, sizeof(self), "%.*s", (int)XeImageFileName->Length, XeImageFileName->Buffer);
+	black();
+	XLaunchXBE(self);
+	HalReturnToFirmware(HalRebootRoutine);
+}
+
+static void renew_now(void)
+{
+#ifndef DEV
+	char words[100];
+
+	if (!set.update || !drives_ready || leaving)
+		return;
+	/* (some seconds after the start, n when nobody answered 2 more times) */
+	if (!net_there)
+		renew_time = GetTickCount();
+	else if (!renewal.busy && !renewal.answered && !renewal.ready && renew_tries < 3
+		&& GetTickCount() - renew_time > (renew_tries ? 60000 : 5000))
+	{
+		renew_time = GetTickCount();
+		renew_tries += renewal_look(VERSION);
+	}
+	if (!renewal.ready || renewal.busy || renew_later || now.ask || now.menu || now.files || now.gallery || now.store || now.store_page
+		|| now.typing || now.looking || now.saver || now.ftp_busy || mods.busy || shopping.busy || working.running)
+		return;
+	renew_later = 1;
+	snprintf(words, sizeof(words), "pharos %s is here", renewal.version);
+	ask(words, "put it in now? it starts again right after. later is fine too, it asks at the next start", renew_yes);
+	ask_since = GetTickCount();
+#endif
+}
+
 /* ---------- what the lines do. way: 1 or -1 */
 
 static void set_line(int way, int pressed)
@@ -2167,6 +2231,10 @@ static void set_line(int way, int pressed)
 		break;
 	case SET_FTP: set.ftp ^= 1; ftp_open(set.ftp); break;
 	case SET_LOCK: set.open_c ^= 1; ftp_lock(set.open_c ? "" : "C"); break;
+	case SET_UPDATE:
+		set.update ^= 1;
+		renew_tries = renew_later = 0;
+		break;
 	case SET_CLOCK: set.net_clock ^= 1; break;
 	case SET_ZONE:
 		at = (set.zone == ZONE_OF_XBOX ? console_zone() : set.zone) + way * 30;
@@ -2710,6 +2778,7 @@ static void tick(void)
 	DWORD time = GetTickCount();
 
 	harbor_now();
+	renew_now();
 	now.waiting = work_taken(), now.waiting_move = work_taken_what() == WORK_MOVE;
 	now.job = working.running ? &working : 0;
 	snprintf(login, sizeof(login), "xbox n %s", set.password);

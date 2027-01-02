@@ -26,7 +26,8 @@ enum { UPDATE_NAME = 68 };
 int update_waiting(const char *game, char name[UPDATE_NAME]);
 
 /* the same for the launcher itself: folder is its own, with default.xbe in it, version is what it is. fetch gets
-<name>-<version>.zip of a newer release. take unpacks it: its default.xbe goes in place of the one there, that is
+<name>-<version>.zip out of the newest release, if that version is newer (nomad and pharos are in one release, each
+with its own). take unpacks it: its default.xbe goes in place of the one there, that is
 default.old after it; and recomps that are new or newer than the ones there. 1: start default.xbe again */
 int update_fetch_self(const char *folder, const char *repo, const char *name, const char *version, update_get get);
 int update_take_self(const char *folder);

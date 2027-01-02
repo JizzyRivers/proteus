@@ -784,6 +784,19 @@ class Launcher(unittest.TestCase):
         for version, tag, data, name in (('0.9', 'v0.9', good, None), ('0.10', 'v0.9', good, None), ('0.8', 'v0.9', good, 'Other-0.9.zip')):
             self.assertEqual(go(version, tag, data, name), ['new 0', 'taken 0'])
             self.assertEqual(self.tree(home), before)
+        # two in one release: the name says which version, the tag is the one of the other launcher
+        for version, name, other in (('0.4', 'Launcher-0.4.zip', 'Other-0.9.zip'), ('0.4', 'Launcher-0.3.1.zip', 'Other-0.9.zip'),
+                                     ('0.4', 'Launcher-0.5.zip', 'Launcher-0.6.zip'), ('0.4', 'Launcher-.zip', 'x.zip'), ('0.4', 'Launcher-new.zip', 'x.zip')):
+            self.release('some/launcher', 'v0.9', {name: good, other: good})
+            self.assertEqual(self.update_self(version), ['new 0', 'taken 0'], name)
+            self.assertEqual(self.tree(home), before)
+        os.environ['UPDATE_LEAVE'] = '1'
+        for tag in ('v0.9.10', '0.9.10'):
+            self.release('some/launcher', tag, {'Launcher-0.4.1.zip': good, 'Other-0.9.10.zip': b'x'})
+            self.assertEqual(self.update_self('0.4'), ['new 1'])
+            self.assertEqual(((home / 'updated.txt').read_bytes(), (home / 'update.zip').read_bytes()), (b'0.4.1', good))
+            (home / 'updated.txt').unlink(), (home / 'update.zip').unlink()
+        del os.environ['UPDATE_LEAVE']
         # broken ones change nothing, and are not got again
         for tag, data in (('v0.9', good[:-3000]), ('v0.10', packed(**{'default.xbe': b'not an xbe' * 30000})), ('v0.11', packed(**{'x.txt': b'x'}))):
             self.assertEqual(go('0.8', tag, data), ['new 1', 'taken 0'])
