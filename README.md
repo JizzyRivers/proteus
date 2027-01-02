@@ -32,6 +32,7 @@ want friends, points or the store in ur own game or ur own dash? theres template
 | brute force | [brute force dx](https://github.com/JizzyRivers/brute-force-dx): online campaign co-op, deathmatch, friends | US |
 | gauntlet dark legacy | [gauntlet dx](https://github.com/JizzyRivers/gauntlet-dx): the whole game online for up to 4, ur own heroes, friends n invites | US |
 | halo combat evolved | [halo dx](https://github.com/JizzyRivers/halo-dx): the whole campaign online for 2, friends n invites | US |
+| 007 nightfire | [nightfire dx](https://github.com/JizzyRivers/nightfire-dx): matches online for 2, n co-op online in the exchange. **alpha**, no real xbox ran it yet | US |
 | gta vice city | [crystal edition](https://github.com/JayYardley/GTA-Vice-City-Crystal-Edition) by jay: 720p, 60 fps, new camera n hud. proteus gets it straight from his repo, so cable in the first time | 5454000F n 54540073 |
 | star wars episode III | [couch co-op](https://github.com/CouchCoOpRedux/swrots-coop-mod) by CouchCoOpRedux: the story for 2 on one xbox, hold back on pad 2 to join. early version, still in the works. comes from their repo too | US, 4C410017 |
 | gta san andreas | [ps2 atmosphere](https://github.com/SalustLab/GTA_SA_XboxPS2Atmosphere) by SalustLab: the colors n haze of the ps2 one. comes from their repo too | 54540082, 545400A3, 54540086, 545400A4 |

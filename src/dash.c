@@ -42,7 +42,7 @@ and one gets the picture of the picked game, so neither ever holds up the list. 
 #include <windows.h>
 #include <xboxkrnl/xboxkrnl.h>
 
-#define VERSION "0.4"
+#define VERSION "0.4.1"
 #define LIST_FILE "D:\\library.txt"
 #define MARKS_FILE "D:\\marks.txt"
 /* which game of which emulator was started, to be there again after it */
