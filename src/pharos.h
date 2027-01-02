@@ -17,7 +17,7 @@ everything that is on the drives. Drawn from a description, like screens.h. */
 enum { PHAROS_ROWS = 11, MENU_ROWS = 10, KEYS_WIDE = 10, KEYS_HIGH = 4, KEY_SETS = 3, SEARCH_SIZE = 24, INPUT_SIZE = 43, ART_WIDE = 200, ART_HIGH = 283,
 	BIG_WIDE = 560, BIG_HIGH = 350, BACK_WIDE = 80, BACK_HIGH = 60 };
 /* a page of the gallery that is no picture */
-enum { READ_NOTHING, READ_STORY, READ_FACTS };
+enum { READ_NOTHING, READ_STORY, READ_FACTS, READ_FILM };
 
 /* one line of a menu. state: what it is set to, 0 for nothing. why: a few words about it */
 typedef struct { const char *name, *state, *why; } pharos_row;
@@ -36,6 +36,9 @@ typedef struct
 	int ready, art_wide, art_high;		/* 0: there is no picture */
 	const uint32_t *art;
 	about it;
+	/* its video, the picture of this moment. 0: none, or it does not play now */
+	const uint32_t *film;
+	int film_wide, film_high;
 	/* its fan art, out of focus n dark, behind everything: made by pharos_wall. 0: the clay */
 	const uint32_t *wall;
 	/* year n rating of any in the list, 0 for what is not known. 0: the list only has names */

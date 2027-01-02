@@ -2097,6 +2097,189 @@ class Shop(unittest.TestCase):
         self.assertLessEqual(len(ask('x' * 80)), 42)
 
 
+def build_c(to, *sources, std=True):
+    """a test program w everything checked while it runs"""
+    subprocess.run(['gcc', *(['-std=c99'] if std else []), '-D_DEFAULT_SOURCE', '-g', '-O1', '-Wall', '-Wextra', '-Werror', '-Wno-format-truncation',
+                    '-fsanitize=address,undefined', '-fno-sanitize-recover=all', '-o', to, *(HERE / one for one in sources)], check=True)
+
+
+class Xmv(unittest.TestCase):
+    """src/xmv: pattern.xmv is made by us, n what comes out of it is what ffmpeg makes of it"""
+    @classmethod
+    def setUpClass(cls):
+        cls.built = tempfile.TemporaryDirectory()
+        cls.cli = Path(cls.built.name) / 'xmv'
+        build_c(cls.cli, 'xmv.c', *sorted((HERE / '../src/xmv').glob('*.c')), std=False)
+        cls.data = (HERE / 'pattern.xmv').read_bytes()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.built.cleanup()
+
+    def play(self, data, good=True):
+        it, out = Path(self.built.name) / 'it.xmv', Path(self.built.name) / 'out'
+        it.write_bytes(data)
+        done = subprocess.run([self.cli, it, out], capture_output=True, text=True, timeout=60)
+        self.assertEqual(done.stderr, '')
+        self.assertIn(done.returncode, [0] if good else [0, 1])
+        return done.stdout, out
+
+    def test_pictures_and_sound(self):
+        said, out = self.play(self.data)
+        self.assertIn('96x64 24 pictures 0 bad end 0 sound 22050', said)
+        self.assertEqual(zlib.crc32(out.read_bytes()), 0xbb6adf7f)
+        self.assertEqual(zlib.crc32(Path(f'{out}.pcm').read_bytes()), 0x7a265ba6)
+
+    def test_broken(self):
+        luck = random.Random(4)
+        for turn in range(150):
+            data = bytearray(self.data)
+            for _ in range(luck.choice([1, 4, 60])):
+                data[luck.randrange(luck.choice([80, 16000]))] = luck.randrange(256)
+            self.play(bytes(data[:luck.randrange(100, len(data))] if turn % 3 == 0 else data), good=False)
+
+
+class Films(unittest.TestCase):
+    """src/films.c: which video is for which game"""
+    @classmethod
+    def setUpClass(cls):
+        cls.built = tempfile.TemporaryDirectory()
+        cls.cli = Path(cls.built.name) / 'films'
+        build_c(cls.cli, 'films.c', 'files_posix.c', '../src/films.c', '../src/library.c')
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.built.cleanup()
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+
+    def film(self, place, starts=None, name='FolderArt.xmv'):
+        folder = self.root / 'media' / place
+        folder.mkdir(parents=True)
+        (folder / name).write_bytes(b'x')
+        if starts:
+            (folder / 'default.cfg').write_bytes(starts.encode())
+        return str(folder / name)
+
+    def ask(self, *folders, look=True):
+        done = subprocess.run([self.cli, self.root / 'media' if look else '-', self.root / 'list'], input=''.join(f'{kind} {folder}\n' for kind, folder in folders),
+                              capture_output=True, text=True, timeout=60)
+        self.assertEqual((done.returncode, done.stderr), (0, ''))
+        return done.stdout.split('\n')[:-1]
+
+    def test_which(self):
+        link = self.film('Xbox/All Games/Something Else', 'G:/Games/Carve (Usa-Pal)/Default.xbe\r\n')
+        name = self.film('Xbox/All Games/Halo - Combat Evolved', name='folderart.XMV')
+        mame = self.film('Mame')
+        beat = self.film('OpenBOR/Alien Vs Predator')
+        self.film('Xbox/Nothing', name='other.txt')
+        said = self.ask((0, 'g:/games/CARVE (usa-pal)'), (0, 'E:/Games/halo combat evolved (Pal)'), (1, 'F:/Emulators/Mame'), (0, 'F:/Games/Mame'),
+                        (3, 'F:/OpenBOR/XBOX_XBOR_AlienVsPredator'), (0, 'G:/Games/Halo 2'), (0, 'G:/Games/Nothing'))
+        self.assertEqual(said, ['1 4', link, name, mame, '-', beat, '-', '-'])
+        # the list alone says the same
+        self.assertEqual(self.ask((0, 'E:/Games/halo combat evolved (Pal)'), look=False), ['1 4', name])
+
+    def test_next_to_the_game_first(self):
+        self.film('Xbox/Carve')
+        game = self.root / 'Carve'
+        game.mkdir()
+        (game / 'FolderArt.xmv').write_bytes(b'x')
+        self.assertEqual(self.ask((0, game))[1], str(game / 'FolderArt.xmv'))
+
+    def test_broken_list(self):
+        self.film('Xbox/Carve')
+        self.ask()
+        whole = (self.root / 'list').read_bytes()
+        for size in range(len(whole) - 1):
+            (self.root / 'list').write_bytes(whole[:size])
+            if size % 7 == 0 or size > len(whole) - 6:
+                self.assertEqual(self.ask(look=False), ['0 0'])
+
+
+class Artwork(unittest.TestCase):
+    """src/artwork.c: which pack is for which game, n putting it there"""
+    LIST = ('Artwork Total = 9\r\n4d530004|ntsc\\halo - combat evolved\r\n4d530004|pal\\halo - combat evolved\r\n43430016|ntsc\\darkwatch\r\n'
+            '45410010|ntsc\\lord of the rings - the two towers\r\n55530001|ntsc\\one thing\r\n55530001|ntsc\\another thing\r\n'
+            "ffff051f|homebrew\\blobwarsx\r\nn/a|homebrew\\jump 'n bump & more\r\nn/a|other\\mame\r\n46490002|ntsc\\futurama\r\n41410001|ntsc\\..\\out\r\n")
+
+    @classmethod
+    def setUpClass(cls):
+        cls.built = tempfile.TemporaryDirectory()
+        cls.cli = Path(cls.built.name) / 'artwork'
+        build_c(cls.cli, 'artwork.c', 'files_posix.c', '../src/artwork.c', '../src/library.c', '../src/shop.c', '../src/unzip.c')
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.built.cleanup()
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+
+    def run_it(self, *words, says=''):
+        done = subprocess.run([self.cli, *words], input=says, capture_output=True, text=True, timeout=60)
+        self.assertEqual((done.returncode, done.stderr), (0, ''))
+        return done.stdout.split('\n')[:-1]
+
+    def find(self, *games):
+        (self.root / 'list').write_text(self.LIST, newline='')
+        site = 'https://www.xbmc4gamers.co.uk/xbox/artwork/'
+        said = self.run_it('find', self.root / 'list', says=''.join('|'.join(game) + '\n' for game in games))
+        self.assertEqual(said[0], '10')
+        return [one.replace(site, '').replace('/_resources.zip', '') for one in said[1:]]
+
+    def test_which(self):
+        self.assertEqual(self.find(
+            ('4d530004', 'Halo - Combat Evolved (Usa)', 'Halo'), ('4d530004', 'Halo - Combat Evolved (Pal)', 'Halo'),
+            # its name is short, but nobody else has that id
+            ('45410010', 'The Lord Of The Rings - T.T.T (Usa)', 'LOTR TTT'),
+            # two have it n neither is called like this
+            ('55530001', 'Something (Usa)', 'Something'), ('55530001', 'Renamed', 'Another Thing'),
+            # a number that anybody takes
+            ('ffff051f', 'Xbox_Xbrew_Blobwarsx', 'Blob Wars'), ('ffff051f', 'Xbox_Xbrew_Marblesx', 'MarblesX'),
+            ('00000000', 'Jump n Bump More', ''), ('56550008', 'Futurama (Usa)', 'Futurama'), ('00000000', 'Futurama', ''), ('41410001', 'out', 'out')),
+            ['ntsc/halo%20-%20combat%20evolved', 'pal/halo%20-%20combat%20evolved', 'ntsc/lord%20of%20the%20rings%20-%20the%20two%20towers', '-',
+             'ntsc/another%20thing', 'homebrew/blobwarsx', '-', 'homebrew/jump%20%27n%20bump%20%26%20more', 'ntsc/futurama', '-', '-'])
+
+    def zip(self, files):
+        with zipfile.ZipFile(self.root / 'it.zip', 'w', zipfile.ZIP_DEFLATED) as out:
+            for name, data in files.items():
+                out.writestr(name, data)
+        return self.root / 'it.zip'
+
+    def test_put(self):
+        game = self.root / 'game'
+        game.mkdir()
+        (game / 'default.xbe').write_bytes(b'mine')
+        (game / '_art.tmp').mkdir()
+        (game / '_art.tmp' / 'left').write_bytes(b'over')
+        self.assertEqual(self.run_it('missing', game), ['1'])
+        pack = self.zip({'_resources/artwork/poster.jpg': b'box', '_resources/default.xml': b'words', 'default.xbe': b'bad', '../out.txt': b'bad'})
+        self.assertEqual(self.run_it('put', pack, game), ['ok'])
+        self.assertEqual({one.relative_to(self.root).as_posix() for one in self.root.rglob('*') if one.is_file()},
+                         {'it.zip', 'game/default.xbe', 'game/_resources/artwork/poster.jpg', 'game/_resources/default.xml'})
+        self.assertEqual((game / 'default.xbe').read_bytes(), b'mine')
+        self.assertEqual(self.run_it('missing', game), ['0'])
+        # what is there stays how it is
+        again = self.zip({'_resources/artwork/poster.jpg': b'another'})
+        self.assertEqual(self.run_it('put', again, game), ['could not put it there'])
+        self.assertEqual((game / '_resources/artwork/poster.jpg').read_bytes(), b'box')
+        self.assertFalse((game / '_art.tmp').exists())
+
+    def test_broken_pack(self):
+        game = self.root / 'game'
+        game.mkdir()
+        pack = self.zip({'_resources/artwork/poster.jpg': os.urandom(5000), '_resources/default.xml': b'words'})
+        pack.write_bytes(pack.read_bytes()[:3000])
+        self.assertNotEqual(self.run_it('put', pack, game), ['ok'])
+        self.assertEqual(self.run_it('put', self.zip({'readme.txt': b'hi'}), game), ['there was nothing in it'])
+        self.assertEqual(list(game.iterdir()), [])
+
+
 class Here(unittest.TestCase):
     """src/online/here.c with a store made here: who is in the launcher, their friends and their Discord"""
     SECRET = b'ABCDEFGHJKLMNPQR'

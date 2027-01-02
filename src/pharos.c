@@ -349,6 +349,16 @@ static uint32_t ease(uint32_t since, uint32_t now, uint32_t time, float *t)
 	return passed;
 }
 
+/* (black around it n not in a frame of the skin: it is a screen) */
+static void film(int x, int y)
+{
+	int i;
+
+	rectangle(x - 3, y - 3, x + v->film_wide + 3, y + v->film_high + 3, INK);
+	for (i = 0; i < v->film_high; i++)
+		memcpy(&canvas[y + i][x], v->film + i * v->film_wide, v->film_wide * 4);
+}
+
 static void picture(uint32_t now)
 {
 	const program *one = &v->all->list[v->all->shown[v->row]];
@@ -357,6 +367,11 @@ static void picture(uint32_t now)
 	static uint32_t since;
 	float grown;
 
+	if (v->film && !v->gallery)
+	{
+		film(SIDE + (ART_WIDE - v->film_wide) / 2, 40 + (ART_HIGH - v->film_high) / 2);
+		return;
+	}
 	if (!v->art_wide)
 	{
 		int kind = v->inside ? KIND_EMULATOR : one->kind;
@@ -508,6 +523,7 @@ static void gallery(uint32_t now)
 {
 	const program *one = &v->all->list[v->all->shown[v->row]];
 	int x = (WIDTH - v->big_wide) / 2, y = 44 + (BIG_HIGH - v->big_high) / 2, i;
+	int words = v->reading && v->reading != READ_FILM;
 	char line[60];
 
 	static const uint32_t *last;
@@ -527,21 +543,23 @@ static void gallery(uint32_t now)
 			window(x, y, x + v->big_wide, y + v->big_high, grown, INK);
 		rectangle(x - 3, y - 3, x + v->big_wide + 3, y + v->big_high + 3, INK);
 	}
+	if (v->reading == READ_FILM && v->film)
+		film((WIDTH - v->film_wide) / 2, 44 + (BIG_HIGH - v->film_high) / 2);
 	for (i = 0; i < v->big_high && v->big_wide; i++)
 		memcpy(&canvas[y + i][x], v->big + i * v->big_wide, v->big_wide * 4);
-	if (v->reading)
+	if (words)
 		synopsis();
 	if (!v->pages)
 		{
 		pot(dress.pots[one->kind], WIDTH / 2, 330, one->kind == KIND_EMULATOR ? 160 : 260, INK, INSET);
 		text(START, 380, FACE_TITLE, WORDS, "no pictures of this one");
 	}
-	if (!v->reading)
+	if (!words)
 		text_fit(START, 414, 330, FACE_TEXT, 3, WORDS, v->it.title[0] ? v->it.title : one->name);
 	if (v->pages)
 	{
 		snprintf(line, sizeof(line), "%s   %d of %d", v->caption, v->page + 1, v->pages);
-		text_right(END, v->reading ? 32 : 414, v->reading ? FACE_QUIET : FACE_TEXT, v->reading ? WORDS_QUIET : WORDS_RED, line);
+		text_right(END, words ? 32 : 414, words ? FACE_QUIET : FACE_TEXT, words ? WORDS_QUIET : WORDS_RED, line);
 	}
 }
 

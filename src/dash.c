@@ -7,6 +7,7 @@ Three threads: this one takes the buttons and paints, one goes over the drives,
 and one gets the picture of the picked game, so neither ever holds up the list. */
 
 #include "address.h"
+#include "artist.h"
 #include "draw.h"
 #include "emulator.h"
 #include "pharos.h"
@@ -14,10 +15,12 @@ and one gets the picture of the picked game, so neither ever holds up the list. 
 #include "card.h"
 #include "console.h"
 #include "files.h"
+#include "films.h"
 #include "ftp.h"
 #include "harbor.h"
 #include "manager.h"
 #include "mods.h"
+#include "movie.h"
 #include "pads.h"
 #include "remote.h"
 #include "settings.h"
@@ -44,11 +47,13 @@ and one gets the picture of the picked game, so neither ever holds up the list. 
 #define MARKS_FILE "D:\\marks.txt"
 /* which game of which emulator was started, to be there again after it */
 #define PLACE_FILE "D:\\place.txt"
+/* which game has which video */
+#define FILMS_FILE "D:\\films.txt"
 #define LOG_FILE "D:\\pharos.log"
 #define SETTINGS_FILE "D:\\settings.txt"
 #define SKINS_FOLDER "D:\\skins"
 #define EEPROM_FILE "D:\\eeprom.bin"
-enum { TRIGGER = 12000, SETTLE = 90, NOTICE_TIME = 3000, REPEAT_AFTER = 350, REPEAT_EVERY = 70 };
+enum { TRIGGER = 12000, SETTLE = 90, FILM_AFTER = 1200, NOTICE_TIME = 3000, REPEAT_AFTER = 350, REPEAT_EVERY = 70 };
 
 static const struct { char letter; int partition; } drives[] =
 {
@@ -335,14 +340,14 @@ static int may_leave(void)
 
 /* ---------- the picture and the words of the picked one */
 
-typedef struct { char folder[PATH_SIZE]; int wide, high, in_emulator, has_back; about it; uint32_t art[ART_WIDE * ART_HIGH], back[BACK_WIDE * BACK_HIGH]; } details;
+typedef struct { char folder[PATH_SIZE], film[PATH_SIZE]; int wide, high, in_emulator, kind, has_back; about it; uint32_t art[ART_WIDE * ART_HIGH], back[BACK_WIDE * BACK_HIGH]; } details;
 
 static details shelf_card[2];		/* one is shown, the other one is filled */
 static int shown_card;
 static SDL_mutex *lock;
 static SDL_sem *wanted_now;
 static char wanted[PATH_SIZE];
-static int wanted_in_emulator;
+static int wanted_in_emulator, wanted_kind;
 static volatile int card_ready;		/* the other one is what was wanted */
 
 /* as big as it fits, every point the middle of what it covers. What can be seen
@@ -445,6 +450,12 @@ static int load_back(const char *path, uint32_t *out)
 	return good;
 }
 
+static films *film_list;		/* 0: not there yet */
+static SDL_mutex *film_lock;
+static volatile int film_busy, film_asked, film_new;
+
+static int film_progress(int percent, const char *what) { (void)percent, (void)what; return going; }
+
 static void load_card(details *card)
 {
 	/* (Boxfront.png: the ReduX emulators have those) */
@@ -454,6 +465,7 @@ static void load_card(details *card)
 	unsigned i;
 
 	card->wide = card->high = card->has_back = 0;
+	card->film[0] = 0;
 	if (card->in_emulator)
 	{
 		static emulator from;
@@ -479,6 +491,72 @@ static void load_card(details *card)
 		snprintf(path, sizeof(path), "%s\\%s", card->folder, backs[i]);
 		card->has_back = load_back(path, card->back);
 	}
+	if (set.film)
+	{
+		SDL_LockMutex(film_lock);
+		films_find(film_list, card->folder, card->kind, card->film, sizeof(card->film));
+		SDL_UnlockMutex(film_lock);
+	}
+}
+
+/* goes over the folder of the dragon dashboard, if it is on here. The list of it is next to
+pharos after that, n only looking for new things makes it again */
+static void find_films(int again)
+{
+	static const char *const places[] = { "Apps", "Dashboards", "Dashboard" };
+	films *all = malloc(sizeof(*all));
+	char root[60];
+	int i, k, stopped = 0;
+
+	if (!all)
+		return;
+	if (again || !films_load(all, FILMS_FILE))
+	{
+		films_begin(all);
+		for (i = 0; i < DRIVES; i++)
+			for (k = 0; k < (int)(sizeof(places) / sizeof(places[0])); k++)
+			{
+				snprintf(root, sizeof(root), "%c:\\%s\\Dragon\\- Dragon Media", drives[i].letter, places[k]);
+				if (!stopped && what_is(root) == 2)
+					films_look(all, root, film_progress, &stopped);
+			}
+		if (!stopped)
+			films_save(all, FILMS_FILE);
+	}
+	SDL_LockMutex(film_lock);
+	free(film_list);
+	film_list = all;
+	SDL_UnlockMutex(film_lock);
+	film_new = 1;
+}
+
+static int filmer(void *unused)
+{
+	(void)unused;
+	SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+	wait_for_drives();
+	while (film_asked && !going)
+	{
+		int again = film_asked > 1;
+
+		film_asked = 0;
+		find_films(again);
+	}
+	film_busy = 0;
+	return 0;
+}
+
+/* again: not the list of the last time */
+static void films_now(int again)
+{
+	if (!set.film)
+		return;
+	film_asked = again + 1;
+	if (film_busy)
+		return;
+	film_busy = 1;
+	if (!SDL_CreateThread(filmer, "filmer", NULL))
+		film_busy = 0;
 }
 
 /* ---------- the years n ratings in the list: each one is in a file of its own, so they come one by one when
@@ -561,7 +639,7 @@ static const struct { const char *file, *caption; } kinds[] =
 	{ "_resources\\artwork\\synopsis.jpg", "back" }, { "_resources\\artwork\\synopsis.png", "back" },
 	{ "_resources\\artwork\\alt_synopsis.jpg", "the other back" }, { "_resources\\artwork\\cdposter.png", "disc n poster" }
 };
-enum { SHOTS = 16, PAGES = (ART_KINDS > 16 ? ART_KINDS : 16) + SHOTS + 2 };
+enum { SHOTS = 16, PAGES = (ART_KINDS > 16 ? ART_KINDS : 16) + SHOTS + 3 };
 _Static_assert(sizeof(kinds) / sizeof(kinds[0]) <= 16, "PAGES");
 
 static struct { char file[PATH_SIZE + 90]; const char *caption; int reading; } pages[PAGES];	/* no file: its words */
@@ -594,6 +672,11 @@ static void find_pages(const char *folder)
 			add_page("", "all about it");
 			pages[1].reading = READ_FACTS;
 		}
+	}
+	if (set.film && now.ready && shelf_card[shown_card].film[0])
+	{
+		add_page("", "video");
+		pages[now.pages - 1].reading = READ_FILM;
 	}
 	if (here == &emulator_has)
 	{
@@ -699,6 +782,7 @@ static int librarian(void *unused)
 		card = &shelf_card[!shown_card];
 		snprintf(card->folder, sizeof(card->folder), "%s", wanted);
 		card->in_emulator = wanted_in_emulator;
+		card->kind = wanted_kind;
 		SDL_UnlockMutex(lock);
 		load_card(card);
 		card_ready = 1;
@@ -758,12 +842,42 @@ static void details_now(void)
 		SDL_LockMutex(lock);
 		snprintf(wanted, sizeof(wanted), "%s", one->folder);
 		wanted_in_emulator = here == &emulator_has;
+		wanted_kind = one->kind;
 		SDL_UnlockMutex(lock);
 		snprintf(asked, sizeof(asked), "%s", one->folder);
 		SDL_SemPost(wanted_now);
 	}
 	else if (now.ready)
 		asked[0] = 0;
+}
+
+/* the video of the picked one begins when people stay on it. Whatever else the drive has to do comes first */
+static void film_now(void)
+{
+	static char last[PATH_SIZE];
+	static DWORD since;
+	const details *card = &shelf_card[shown_card];
+	const program *one = picked();
+	int big_one = now.gallery && now.reading == READ_FILM;
+	int may = one && now.ready && set.film && card->film[0] && !now.looking && !now.menu && !now.files && !now.store && !now.typing && !now.ask && !now.code
+		&& !now.saver && !now.ftp_busy && !working.running && !mods.busy && !shopping.busy && (!now.gallery || big_one);
+
+	if (film_new)
+	{
+		film_new = 0;
+		/* (there is one for it now, maybe) */
+		if (one && now.ready && !card->film[0])
+			shelf_card[shown_card].folder[0] = 0;
+	}
+	if (!may || strcmp(last, card->folder))
+	{
+		snprintf(last, sizeof(last), "%s", may ? card->folder : "");
+		since = GetTickCount();
+	}
+	if (may && !big_one && GetTickCount() - since < FILM_AFTER)
+		may = 0;
+	movie_want(may ? card->film : "", big_one ? BIG_WIDE : ART_WIDE, big_one ? BIG_HIGH : ART_HIGH, set.film == FILM_LOUD);
+	now.film = may ? movie_picture(&now.film_wide, &now.film_high) : 0;
 }
 
 /* ---------- going over the drives */
@@ -879,6 +993,94 @@ static void after_look(void)
 		checker(0);
 }
 
+/* ---------- pictures for the ones that have none, from the net */
+
+static int art_asked;			/* go over all of them */
+static uint32_t art_tried[256];		/* those that people stood on */
+
+static uint32_t number_of(const char *folder)
+{
+	uint32_t number = 2166136261u;
+
+	for (; *folder; folder++)
+		number = (number ^ (uint8_t)*folder) * 16777619u;
+	return number | 1;
+}
+
+/* every folder that there can be something for, like artist_go wants them */
+static char *art_folders(void)
+{
+	uint32_t size = 1, at = 0;
+	char *all;
+	int i;
+
+	for (i = 0; i < drives_have.count; i++)
+		size += strlen(drives_have.list[i].folder) + 1;
+	if (!(all = malloc(size)))
+		return 0;
+	for (i = 0; i < drives_have.count; i++)
+		if (drives_have.list[i].kind != KIND_OPENBOR)
+		{
+			strcpy(all + at, drives_have.list[i].folder);
+			at += strlen(all + at) + 1;
+		}
+	all[at] = 0;
+	return all;
+}
+
+static void art_now(void)
+{
+	static int news, was;
+	const program *one = picked();
+	char words[80], *folders;
+	uint32_t number;
+
+	artist.pause = now.looking || checking || now.ftp_busy || working.running || mods.busy || shopping.busy;
+	if (news != artist.news)
+	{
+		news = artist.news;
+		/* (what is known of it was from before) */
+		fact_of(artist.folder)->state = 0;
+		if (!strcmp(shelf_card[shown_card].folder, artist.folder) && !now.gallery)
+			shelf_card[shown_card].folder[0] = 0;
+	}
+	if (was && !artist.busy)
+	{
+		if (artist.trouble)
+			notice(artist.trouble);
+		else if (artist.got)
+		{
+			snprintf(words, sizeof(words), "%d game%s got pictures", artist.got, artist.got == 1 ? "" : "s");
+			notice(words);
+		}
+	}
+	was = artist.busy;
+	if (!set.get_art || !net_there || !drives_ready || now.looking || checking || going || card_ready)
+		return;
+	if (art_asked && !artist.busy)
+	{
+		if ((folders = art_folders()) && !artist_go(folders))
+			free(folders);
+		art_asked = 0;
+		return;
+	}
+	/* the one that they look at comes first */
+	if (!one || here != &drives_have || !now.ready || now.art_wide || one->kind == KIND_OPENBOR)
+		return;
+	number = number_of(one->folder);
+	if (art_tried[number % 256] == number)
+		return;
+	art_tried[number % 256] = number;
+	if (artist.busy)
+		artist_first(one->folder);
+	else if ((folders = calloc(1, strlen(one->folder) + 2)))
+	{
+		strcpy(folders, one->folder);
+		if (!artist_go(folders))
+			free(folders);
+	}
+}
+
 /* ---------- starting one */
 
 /* Before anything else starts: nobody uses the drives any more, n the network card is off. A restart
@@ -894,9 +1096,11 @@ static void quiet(void)
 	going = 1;
 	stop_checking = stop_looking = 1;
 	working.stop = 1;
+	movie_end();
+	artist_stop(1);
 	mods.stop = shopping.stop = 1;
 	ftp_open(0);
-	for (i = 0; i < 800 && (checking || card_busy || working.running || mods.busy || shopping.busy || ftp_still_in() || !drives_ready
+	for (i = 0; i < 800 && (checking || card_busy || working.running || mods.busy || shopping.busy || film_busy || artist.busy || ftp_still_in() || !drives_ready
 		|| (now.looking && !look_done && !open_done) || (!watcher_out && i < 300)); i++)
 		Sleep(10);
 	snprintf(words, sizeof(words), "waited %d. checking %d card %d work %d mods %d ftp %d watcher out %d", i, checking, card_busy, working.running, mods.busy, ftp_still_in(), watcher_out);
@@ -1212,6 +1416,8 @@ static void after_check(void)
 	}
 	snprintf(words, sizeof(words), "%d programs, list %d ms, check %d ms, %d gone, full %d, pads %d ms, drives %d ms\n", drives_have.count, (int)look_time, (int)check_time, dropped, drives_have.full, pads_time, (int)drives_time);
 	write_log(words);
+	films_now(1);
+	art_asked = 1;
 }
 
 static void mark_picked(void)
@@ -1406,7 +1612,7 @@ static void next_skin(int way)
 
 enum { MENU_MAIN, MENU_SETTINGS, MENU_FILES, MENU_GAME, MENU_MODS, MENU_HARBOR };
 enum { MAIN_LOOK, MAIN_FILES, MAIN_STORE, MAIN_SETTINGS, MAIN_HARBOR, MAIN_RANDOM, MAIN_DISC, MAIN_RESTART, MAIN_OFF, MAIN_ROWS };
-enum { SET_SKIN, SET_ART, SET_SAVER, SET_FTP, SET_PASSWORD, SET_LOCK, SET_CLOCK, SET_ZONE, SET_FAN, SET_LIGHT, SET_EEPROM, SET_CACHES, SET_ROWS };
+enum { SET_SKIN, SET_ART, SET_GET, SET_FILM, SET_SAVER, SET_FTP, SET_PASSWORD, SET_LOCK, SET_CLOCK, SET_ZONE, SET_FAN, SET_LIGHT, SET_EEPROM, SET_CACHES, SET_ROWS };
 enum { FILE_PUT, FILE_COPY, FILE_MOVE, FILE_RENAME, FILE_FOLDER, FILE_DELETE, FILE_ALL, FILE_START, FILE_STOP, FILE_LEAVE, FILE_ROWS };
 enum { GAME_START, GAME_MODS, GAME_FAVOURITE, GAME_ART, GAME_FILES, GAME_SAVES, GAME_ROWS };
 enum { MODS_PUT = PATCH_ROWS, MODS_GET, MODS_LOOK, MODS_OTHER, MODS_LINES = PATCH_ROWS + 6 };
@@ -1554,7 +1760,7 @@ static void stop_code(void)
 
 static void fill_menu(void)
 {
-	static char saver_words[12], fan_words[12], zone_words[12], put_words[60];
+	static char art_state[24], saver_words[12], fan_words[12], zone_words[12], put_words[60];
 	int zone = set.zone == ZONE_OF_XBOX ? console_zone() : set.zone;
 	const program *one = picked();
 
@@ -1591,6 +1797,10 @@ static void fill_menu(void)
 		snprintf(zone_words, sizeof(zone_words), "%c%d:%02d", zone < 0 ? '-' : '+', abs(zone) / 60, abs(zone) % 60);
 		rows[SET_SKIN] = (pharos_row){ "skin", dress.name, "left n right. ur own go in the skins folder" };
 		rows[SET_ART] = (pharos_row){ "the games' own art", set.art ? "on" : "off", "their fan art behind it all, years n ratings in the list" };
+		if (artist.busy)
+			snprintf(art_state, sizeof(art_state), "%d so far", artist.got);
+		rows[SET_GET] = (pharos_row){ "get missing art", !set.get_art ? "off" : artist.busy ? art_state : "on", "for games w no pictures. they come from rocky5's xbmc4gamers" };
+		rows[SET_FILM] = (pharos_row){ "videos", film_words[set.film], "from ur dragon folder, or a FolderArt.xmv next to the game" };
 		rows[SET_SAVER] = (pharos_row){ "screen saver", saver_words, 0 };
 		rows[SET_FTP] = (pharos_row){ "ftp server", set.ftp ? "on" : "off", "so a pc can put things on here" };
 		rows[SET_PASSWORD] = (pharos_row){ "ftp password", set.password, "the user is xbox" };
@@ -1927,6 +2137,21 @@ static void set_line(int way, int pressed)
 	case SET_ART:
 		set.art ^= 1;
 		/* (it comes again, with or without) */
+		shelf_card[shown_card].folder[0] = 0;
+		break;
+	case SET_GET:
+		set.get_art ^= 1;
+		art_asked = set.get_art;
+		memset(art_tried, 0, sizeof(art_tried));
+		if (!set.get_art)
+			artist_stop(0);
+		if (set.get_art && !net_there)
+			notice("it begins when the network is there");
+		break;
+	case SET_FILM:
+		set.film = (set.film + way + FILM_WAYS) % FILM_WAYS;
+		if (set.film && !film_list)
+			films_now(0);
 		shelf_card[shown_card].folder[0] = 0;
 		break;
 	case SET_FTP: set.ftp ^= 1; ftp_open(set.ftp); break;
@@ -2808,10 +3033,14 @@ int main(void)
 	IMG_Init(IMG_INIT_JPG | IMG_INIT_PNG);
 	lock = SDL_CreateMutex();
 	wanted_now = SDL_CreateSemaphore(0);
+	film_lock = SDL_CreateMutex();
 	SDL_CreateThread(watcher, "watcher", NULL);
 	SDL_CreateThread(librarian, "librarian", NULL);
 	if (library_load(here, LIST_FILE))
+	{
 		library_load_marks(here, MARKS_FILE);
+		films_now(0);
+	}
 	else
 		look();
 	/* where people were the last time, or else the games */
@@ -2847,11 +3076,22 @@ int main(void)
 			now.notice[0] = 0;
 		details_now();
 		facts_now();
+		film_now();
+		art_now();
 		/* (nothing writes in big while it shows: a new one is only wanted after big_wide is 0) */
 		if (((now.gallery && now.pages && !now.reading) || (now.store_page && shopping.cover[0])) && !now.big_wide && big_done == big_wanted)
 			now.big = big, now.big_wide = big_wide, now.big_high = big_high;
+#ifdef DEV
+		extern uint64_t paint_ticks;
+		extern uint32_t paints;
+		uint64_t begin = KeQueryPerformanceCounter();
+#endif
 		pharos_draw(&now, GetTickCount());
 		show();
+#ifdef DEV
+		paint_ticks += KeQueryPerformanceCounter() - begin;
+		paints++;
+#endif
 		remote_painted();
 		XVideoWaitForVBlank();
 		leave_time();

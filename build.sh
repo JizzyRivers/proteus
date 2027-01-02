@@ -49,6 +49,7 @@ elif [ "$1" = pharos ]; then
     cp -r pharos/bin/default.xbe pharos/skins recomps "$OUT/pharos"
     rm -f "$OUT/pharos/recomps/README.md"'
   cp pharos/default.tbn LICENSE out/pharos
+  cp src/xmv/LICENSE out/pharos/LICENSE-xmv
   ls -l out/pharos
 else
   nxdk '

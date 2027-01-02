@@ -725,6 +725,8 @@ static void wipe(const char *folder, int deep)
 	folder_remove(folder);
 }
 
+void shop_wipe(const char *folder) { wipe(folder, 0); }
+
 static const char NOT_A_ZIP[] = "that file is broken. try again";
 
 static const char *unpack(unpacking *work, const char *zip)

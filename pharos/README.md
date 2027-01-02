@@ -10,6 +10,8 @@ proteus as a whole dash. the lighthouse, it shows u everything thats on the isla
 
 - looks thru E: F: G: n up for games, homebrew, emulators n apps by itself, no shortcuts to make. it remembers the list after that
 - the `_resources` art packs, the ones [XBMC4Gamers](https://github.com/Rocky5/XBMC4Gamers) uses: poster, the games own fan art (blurry n dark) behind everything, year n rating in the list. **Y** is the info page: synopsis, stars, esrb, then genre, makers, players n online, then every picture there is. left n right go thru em. dont like it behind the list? settings, the games' own art, off
+- **videos**: stay on a game for a sec n its video plays, w sound. **Y** has it big. it takes the ones of the dragon dashboard (`Apps\Dragon\- Dragon Media`, on any drive) or a `FolderArt.xmv` / `_resources\media\preview.xmv` in the games own folder. START, settings, videos: on, no sound, off
+- **missing art**: settings, get missing art. it looks up games that have no `_resources` on [rocky5's](https://github.com/Rocky5/XBMC4Gamers) artwork server n puts their pack next to em, the one ur on first. off till u turn it on, n it never touches art thats there already
 - **the store**: START, store. everything on [xboxhomebrew.store](https://xboxhomebrew.store), by kind or search, A puts it on a drive n its on ur shelf right away. same one as in nomad, [more here](../README.md#the-store)
 - opens an emulator n shows whats in it, w every kind of art thats in there: box, 3d box, cart, titles, screens n so on
 - starts the game straight in the emulator, for the ones that take that (it checks). quit n ur back in pharos on that game
@@ -32,7 +34,7 @@ on a real xbox (64 mb, cerbios): 1532 things found, the list is there in 0.2 sec
 
 ## wat it needs, grab one
 
-- **preview videos.** theyre xmv n nxdk has no player for that. this is the big one
+- **mp4 previews.** some packs have a `preview.mp4`, thats h264 n there is no player for that in here
 - music, n names for the saves (the game menu opens the folder)
 - friends n whos playin wat, from [harbor](https://harbor.xboxhomebrew.store). START, harbor has the ones that r on. msgs u still read on the website
 - emulators that want somethin else than a file name (mame n friends)
@@ -77,6 +79,9 @@ on a devkit or in cerbios debug mode the monitor has the network, so there its `
 | `src/about.c` | the words about a game |
 | `pharos/family.c`, `src/proteus.c` | the lighthouse, the eye, the letters n the colors |
 | `src/shop.c`, `src/shopping.c` | the store: the list n the unpacking (runs on a pc too, `test/shop.c`), n the thread that gets it |
+| `src/xmv`, `src/movie.c` | the video player, n the threads that keep it n the sound going (`test/xmv.c`). **`src/xmv` is LGPL, it comes from ffmpeg** |
+| `src/films.c` | which video is for which game (`test/films.c`) |
+| `src/artwork.c`, `src/artist.c` | which art pack is for which game (`test/artwork.c`), n the thread that gets em |
 | `src/mods.c` | the mods menu gets its own thread here, `src/patches.c` n `src/recomp.c` do the work (same ones as nomad) |
 | `src/trainer.c`, `tools/trainer.s` | puts a trainer in an xbe, n the bit of code that runs it (`test/trainer.py` runs it on a made-up cpu, n one ran on a real xbox) |
 | `src/skin.c`, `pharos/skins` | skins |

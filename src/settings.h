@@ -7,6 +7,7 @@ change too */
 #define SETTINGS_H
 
 enum { ZONE_OF_XBOX = 9999 };
+enum { FILM_OFF, FILM_SILENT, FILM_LOUD, FILM_WAYS };
 enum { LIGHT_AUTO, LIGHT_GREEN, LIGHT_ORANGE, LIGHT_RED, LIGHT_OFF, LIGHTS };
 
 typedef struct
@@ -15,13 +16,15 @@ typedef struct
 	char password[32];		/* of the ftp server */
 	int ftp, open_c;
 	int art;			/* 1: the games' own pictures behind everything, 0: always the clay */
+	int get_art;			/* 1: gets the pictures of games that have none */
+	int film;			/* the videos: FILM_ */
 	int saver;			/* minutes, 0 never */
 	int fan;			/* percent, 0: the xbox does it itself */
 	int light;
 	int net_clock, zone;		/* minutes before (+) or after london */
 } settings;
 
-extern const char *const light_words[LIGHTS];
+extern const char *const light_words[LIGHTS], *const film_words[FILM_WAYS];
 
 void settings_plain(settings *out);
 /* cuts text up. What it does not know or is nonsense stays like it was */

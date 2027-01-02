@@ -72,5 +72,7 @@ it goes over what is there, n the settings that were in the way get .old behind 
 const char *shop_unpack(const char *zip, const char *folder, int update, progress_call progress, shop_done *done);
 /* the pictures n the words go next to it. 0 or why not */
 const char *shop_unpack_extra(const char *zip, const char *folder, progress_call progress);
+/* a folder that was made here, with all that is in it */
+void shop_wipe(const char *folder);
 
 #endif
