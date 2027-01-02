@@ -75,5 +75,6 @@ skins = Path('out/pharos/skins')
 pack(f'out/Pharos-{pharos}.zip', {**files,
     'default.xbe': Path('out/pharos/default.xbe').read_bytes(),
     'default.tbn': Path('out/pharos/default.tbn').read_bytes(),
+    'LICENSE-xmv.txt': Path('src/xmv/LICENSE').read_bytes(),       # (the videos: lgpl, it has to come along)
     **{f'skins/{one.relative_to(skins).as_posix()}': one.read_bytes() for one in skins.rglob('*') if one.is_file()}})
 PY

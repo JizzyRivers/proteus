@@ -110,6 +110,7 @@ typedef struct
 	file from;
 	int number, rate, block, wide, high, running, slept;
 	uint32_t base, part, step;		/* base: the time where this round began */
+	uint32_t sound_at;			/* how much of the sound of this packet is in the ring */
 	int16_t last[2];
 #ifdef DEV
 	uint64_t worked, showed, read;
@@ -128,19 +129,26 @@ static int get(void *with, uint32_t at, void *to, uint32_t size)
 
 static int over(const player *it) { return quit || it->number != want_number; }
 
-/* the sound of this packet, in the 48 kHz that the chip wants */
-static void give_sound(player *it)
+/* the sound of this packet, in the 48 kHz that the chip wants: as much as there is room for, the rest the next
+time (some have almost 4 seconds in one packet, more than the ring). A second of what was heard stays in
+there, one_picture() goes back to it. 0: not all of it yet */
+static int give_sound(player *it)
 {
-	uint32_t size, at;
+	uint32_t size, most;
 	const uint8_t *data = xmv_packet_sound(it->video, &size);
 	int16_t samples[128];
 	int count, i;
 
 	if (!it->rate)
-		return;
-	for (at = 0; at < size; at += it->block)
+		return 1;
+	/* (what one block can become) */
+	most = (64u << 16) / (it->step ? it->step : 1) + 2;
+	most = most < RING / 4 ? most : RING / 4;
+	for (; it->sound_at < size; it->sound_at += it->block)
 	{
-		count = xmv_samples(it->video, data + at, size - at, samples);
+		if ((int)(ring_in - ring_out) > (int)(RING - RATE - most))
+			return 0;
+		count = xmv_samples(it->video, data + it->sound_at, size - it->sound_at, samples);
 		for (i = 0; i < count; i++)
 		{
 			for (; it->part < 0x10000; it->part += it->step)
@@ -148,7 +156,7 @@ static void give_sound(player *it)
 				int16_t *to = ring + (ring_in & (RING - 1)) * 2;
 				int part = it->part >> 1;
 
-				/* (more than there is room for) */
+				/* (only with a rate that nothing has) */
 				if ((int)(ring_in - ring_out) >= RING - 2)
 					continue;
 				to[0] = (int16_t)(it->last[0] + ((samples[i * 2] - it->last[0]) * part >> 15));
@@ -159,6 +167,7 @@ static void give_sound(player *it)
 			it->last[0] = samples[i * 2], it->last[1] = samples[i * 2 + 1];
 		}
 	}
+	return 1;
 }
 
 /* n now it goes: what was worked out so far is for this moment n the ones after it */
@@ -308,10 +317,10 @@ static void play(const char *path, int most_wide, int most_high, int loud, int n
 				}
 				continue;
 			}
-			if (it.rate)
-				give_sound(&it);
+			it.sound_at = 0;
 			while (!over(&it) && xmv_picture(it.video, &time, &whole))
 			{
+				give_sound(&it);
 #ifdef DEV
 				uint64_t begin = ticks();
 #endif
@@ -325,6 +334,13 @@ static void play(const char *path, int most_wide, int most_high, int loud, int n
 				time += it.base;
 				one_picture(&it, time);
 				pictures++;
+			}
+			/* (the next packet takes the place of this one) */
+			while (!over(&it) && !give_sound(&it))
+			{
+				if (!it.running)
+					run(&it);
+				Sleep(4);
 			}
 		}
 		/* (shorter than what it works out ahead) */

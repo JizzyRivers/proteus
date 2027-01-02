@@ -22,6 +22,8 @@ a game can ask him too: timesplitters dx says when theres a new build, u hit upd
 
 same eye, same family
 
+want friends, points or the store in ur own game or ur own dash? theres templates for both: [xboxhomebrew.store/developers](https://xboxhomebrew.store/developers/)
+
 ## games in it
 
 | game | what u get | ur copy |

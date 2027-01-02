@@ -86,7 +86,7 @@ static void some_facts(const program *one, int *year, int *rating)
 int main(int count, char **words)
 {
 	static char page[16384];
-	pharos_view v = { .all = &all, .version = "0.3", .shelves = SHELVES, .what = "" };
+	pharos_view v = { .all = &all, .version = "0.4", .shelves = SHELVES, .what = "" };
 	char path[300];
 	int i, stopped = 0;
 	FILE *in;

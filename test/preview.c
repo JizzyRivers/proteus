@@ -134,7 +134,7 @@ int main(int count, char **words)
 	shot(&v, "getting", 400);
 	v.link.getting[0] = 0;
 	v.screen = NEWS, v.news = NEWS_ITSELF, v.news_count = 1;
-	strcpy(v.news_name[0], "proteus 0.9.8");
+	strcpy(v.news_name[0], "proteus 0.9.9");
 	shot(&v, "news_itself", 1000);
 	v.news = NEWS_GAMES;
 	strcpy(v.news_name[0], "halo dx 3");
@@ -142,7 +142,7 @@ int main(int count, char **words)
 	v.news_count = 6;
 	strcpy(v.news_name[1], "timesplitters dx 14"), strcpy(v.news_name[2], "a custom version with quite a long name 1.10");
 	shot(&v, "news_many", 1000);
-	v.screen = GAMES, v.later = 1, strcpy(v.newest, "0.9.8");
+	v.screen = GAMES, v.later = 1, strcpy(v.newest, "0.9.9");
 	shot(&v, "later", 400);
 	v.newest[0] = v.later = 0;
 	v.link.getting[0] = 0;
