@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: BSD-2-Clause OR CC0-1.0
 
 PREVIEW_PHAROS.C: pictures of the dashboard's screens on a pc.
-  preview OUT DRIVES...     DRIVES: folders that have Games, Homebrew and so on in them. art.raw (200x283, 32 bits)
+  preview OUT DRIVES...     (w src/shop.c n src/unzip.c too) DRIVES: folders that have Games, Homebrew and so on in them. art.raw (200x283, 32 bits)
   and about.xml in OUT are used for the picked one, if they are there */
 
 #include "draw.h"
@@ -76,6 +76,11 @@ static int png_sprite(const char *path, sprite *out, char *why, int size)
 	snprintf(why, size, "%s", png.message);
 	free(out->pixels);
 	return 0;
+}
+
+static void some_facts(const program *one, int *year, int *rating)
+{
+	*year = one->name[0] & 1 ? 2000 + one->name[1] % 7 : 0, *rating = one->name[0] % 3 ? 60 + one->name[1] % 41 : 0;
 }
 
 int main(int count, char **words)
@@ -164,6 +169,40 @@ int main(int count, char **words)
 	v.gallery = v.reading = v.pages = 1, v.caption = "about";
 	shot(&v, "reading");
 	v.gallery = 0, v.inside = 0;
+	/* a game with all there can be: about.xml, art.raw n back.raw (80x60) */
+	snprintf(path, sizeof(path), "%s/back.raw", folder);
+	if ((in = fopen(path, "rb")))
+	{
+		static uint32_t small[BACK_WIDE * BACK_HIGH], wall[WIDTH * HEIGHT];
+		static char xml[16384];
+		int all_there = fread(small, 4, BACK_WIDE * BACK_HIGH, in) == BACK_WIDE * BACK_HIGH;
+
+		fclose(in);
+		snprintf(path, sizeof(path), "%s/about.xml", folder);
+		if (all_there && (in = fopen(path, "rb")))
+		{
+			xml[fread(xml, 1, sizeof(xml) - 1, in)] = 0;
+			fclose(in);
+			about_read(&v.it, xml);
+			pharos_wall(small, wall);
+			v.art_wide = ART_WIDE, v.art_high = ART_HIGH;
+			v.shelves = SHELVES, v.shelf = SHELF_KIND, v.fact = some_facts;
+			library_show(&all, v.shelf, "");
+			v.row = 5;
+			shot(&v, "rated");
+			v.wall = wall;
+			shot(&v, "wall");
+			v.gallery = 1, v.pages = 9, v.reading = READ_STORY;
+			shot(&v, "wall_story");
+			v.skip = 99;
+			shot(&v, "wall_story_end");
+			v.reading = READ_FACTS, v.caption = "all about it";
+			shot(&v, "wall_facts");
+			v.wall = 0;
+			shot(&v, "facts");
+			v.gallery = v.skip = 0, v.fact = 0;
+		}
+	}
 	v.looking = v.can_stop = 1, v.found = 812, v.what = "G:\\Games";
 	shot(&v, "looking");
 	v.looking = 0;
@@ -230,7 +269,40 @@ int main(int count, char **words)
 		shot(&v, "job");
 		v.typing = 1, v.input = "New Folder", v.input_for = "the new name";
 		shot(&v, "input");
-		v.typing = 0, v.files = 0, v.saver = 1;
+		v.typing = 0, v.files = 0;
+		snprintf(path, sizeof(path), "%s/apps.json", folder);
+		if ((in = fopen(path, "rb")))
+		{
+			static shop store;
+			static char text[200000];
+			static shop_version one = { .version = "2026-12-29d", .date = "29-12-2026", .size = 123 << 20, .needs = "Halo: Combat Evolved (US), Gauntlet Dark Legacy (US)" };
+
+			text[fread(text, 1, sizeof(text) - 1, in)] = 0;
+			fclose(in);
+			shop_begin(&store);
+			shop_add(&store, text);
+			shop_finish(&store);
+			store.list[2].here = SHOP_HERE, store.list[4].here = SHOP_OLD;
+			v.store = &store, v.store_title = "everything", v.store_row = 5, v.store_one = &one, v.store_folder = "", v.store_drive = "F: 120 GB free";
+			v.job = 0;
+			shot(&v, "store");
+			v.doing = "asking the store", v.doing_what = "", v.doing_percent = -1;
+			shot(&v, "store_busy");
+			v.doing = 0, v.store_page = 1;
+			v.big = art, v.big_wide = ART_WIDE, v.big_high = ART_WIDE;
+			shot(&v, "store_page");
+			for (i = 0; i < store.shown_count; i++)
+				if (strlen(store.list[i].words) > strlen(store.list[v.store_row].words))
+					v.store_row = i;
+			v.big_wide = 0, v.store_folder = "F:\\Games\\Some Game With Quite A Long Name", store.list[v.store_row].here = SHOP_OLD;
+			shot(&v, "store_old");
+			v.doing = "unpacking it", v.doing_what = "data/level 3/textures.bin", v.doing_percent = 43, v.doing_stop = 1;
+			shot(&v, "store_get");
+			v.doing = 0, v.store_folder = "", strcpy(one.refuse, "thats for ur modchip or ur bios, get it on a pc");
+			shot(&v, "store_no");
+			v.store = 0, v.store_page = 0;
+		}
+		v.saver = 1;
 		shot(&v, "saver");
 	}
 	return 0;

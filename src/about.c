@@ -48,6 +48,26 @@ static void part(const char *page, const char *name, char *out, int size)
 		out[0] = 0;
 }
 
+/* "8.3 / 10", "4/5" or "83" in tenths of 10 */
+static int tenths(const char *words)
+{
+	double value, most;
+	char *end;
+
+	value = strtod(words, &end);
+	if (end == words || !(value > 0))
+		return 0;
+	end += strspn(end, " ");
+	most = *end == '/' ? strtod(end + 1, 0) : value > 10 ? 100 : 10;
+	value = most > 0 ? value / most * 100 + 0.5 : 0;
+	return value >= 0 && value <= 100.5 ? (int)value : 0;
+}
+
+int about_any(const about *it)
+{
+	return it->words[0] || it->genre[0] || it->maker[0] || it->seller[0] || it->year[0] || it->age[0] || it->rating;
+}
+
 void about_read(about *it, const char *page)
 {
 	char words[40];
@@ -62,10 +82,22 @@ void about_read(about *it, const char *page)
 	if (strlen(words) == 8)
 		it->title_id = (uint32_t)strtoul(words, 0, 16);
 	/* 22 Apr 2002 */
+	part(page, "publisher", it->seller, sizeof(it->seller));
+	part(page, "features_general", it->features, sizeof(it->features));
+	part(page, "features_online", it->online, sizeof(it->online));
+	part(page, "esrb", it->age, sizeof(it->age));
+	part(page, "esrb_descriptors", it->age_why, sizeof(it->age_why));
+	part(page, "platform", it->platform, sizeof(it->platform));
+	part(page, "exclusive", it->only, sizeof(it->only));
+	part(page, "rating", words, sizeof(words));
+	it->rating = tenths(words);
 	part(page, "release_date", words, sizeof(words));
+	snprintf(it->date, sizeof(it->date), "%.23s", words);
 	length = (int)strlen(words);
 	if (length >= 4 && isdigit((unsigned char)words[length - 4]) && isdigit((unsigned char)words[length - 1]))
 		snprintf(it->year, sizeof(it->year), "%s", words + length - 4);
+	if (!it->year[0])
+		part(page, "year", it->year, sizeof(it->year));
 }
 
 /* the start of a file, 0 if there is none. To be freed */

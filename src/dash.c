@@ -21,6 +21,7 @@ and one gets the picture of the picked game, so neither ever holds up the list. 
 #include "pads.h"
 #include "remote.h"
 #include "settings.h"
+#include "shopping.h"
 #include "skin.h"
 
 #include <SDL.h>
@@ -31,7 +32,9 @@ and one gets the picture of the picked game, so neither ever holds up the list. 
 #include <nvnetdrv.h>
 #include <nxdk/mount.h>
 #include <nxdk/net.h>
+#include <ctype.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <windows.h>
 #include <xboxkrnl/xboxkrnl.h>
@@ -332,7 +335,7 @@ static int may_leave(void)
 
 /* ---------- the picture and the words of the picked one */
 
-typedef struct { char folder[PATH_SIZE]; int wide, high, in_emulator; about it; uint32_t art[ART_WIDE * ART_HIGH]; } details;
+typedef struct { char folder[PATH_SIZE]; int wide, high, in_emulator, has_back; about it; uint32_t art[ART_WIDE * ART_HIGH], back[BACK_WIDE * BACK_HIGH]; } details;
 
 static details shelf_card[2];		/* one is shown, the other one is filled */
 static int shown_card;
@@ -404,14 +407,53 @@ static int load_picture(const char *path, int most_wide, int most_high, uint32_t
 	return *wide > 0;
 }
 
+/* a picture that fills the whole screen, only as big as a thing that is out of focus has to be */
+static int load_back(const char *path, uint32_t *out)
+{
+	SDL_Surface *raw, *flat;
+	int x, y, i, j, good = 0;
+
+	if (!file_exists(path) || !(raw = IMG_Load(path)))
+		return 0;
+	if (raw->w >= 16 && raw->h >= 16 && raw->w <= 2048 && raw->h <= 2048 && (flat = SDL_ConvertSurfaceFormat(raw, SDL_PIXELFORMAT_ARGB8888, 0)))
+	{
+		/* (the middle of it, in the shape of the screen) */
+		int high = flat->w * BACK_HIGH > flat->h * BACK_WIDE ? flat->h : flat->w * BACK_HIGH / BACK_WIDE;
+		int wide = high * BACK_WIDE / BACK_HIGH, left = (flat->w - wide) / 2, top = (flat->h - high) / 2;
+
+		for (y = 0; y < BACK_HIGH; y++)
+			for (x = 0; x < BACK_WIDE; x++)
+			{
+				int x0 = left + x * wide / BACK_WIDE, x1 = left + (x + 1) * wide / BACK_WIDE, y0 = top + y * high / BACK_HIGH, y1 = top + (y + 1) * high / BACK_HIGH;
+				uint32_t r = 0, g = 0, b = 0, count;
+
+				x1 = x1 > x0 ? x1 : x0 + 1, y1 = y1 > y0 ? y1 : y0 + 1;
+				for (j = y0; j < y1; j++)
+					for (i = x0; i < x1; i++)
+					{
+						uint32_t dot = ((const uint32_t *)((const uint8_t *)flat->pixels + j * flat->pitch))[i];
+
+						r += dot >> 16 & 255, g += dot >> 8 & 255, b += dot & 255;
+					}
+				count = (x1 - x0) * (y1 - y0);
+				out[y * BACK_WIDE + x] = r / count << 16 | g / count << 8 | b / count;
+			}
+		SDL_FreeSurface(flat);
+		good = 1;
+	}
+	SDL_FreeSurface(raw);
+	return good;
+}
+
 static void load_card(details *card)
 {
 	/* (Boxfront.png: the ReduX emulators have those) */
-	static const char *const names[] = { "default.tbn", "Boxfront.png", "icon.png", "default.jpg", "folder.jpg" };
-	char path[PATH_SIZE + 20];
+	static const char *const names[] = { "_resources\\artwork\\poster.jpg", "default.tbn", "Boxfront.png", "icon.png", "default.jpg", "folder.jpg" };
+	static const char *const backs[] = { "_resources\\artwork\\fanart-blur.jpg", "_resources\\artwork\\fanart.jpg", "fanart.jpg" };
+	char path[PATH_SIZE + 50];
 	unsigned i;
 
-	card->wide = card->high = 0;
+	card->wide = card->high = card->has_back = 0;
 	if (card->in_emulator)
 	{
 		static emulator from;
@@ -432,6 +474,80 @@ static void load_card(details *card)
 		snprintf(path, sizeof(path), "%s\\%s", card->folder, names[i]);
 		load_picture(path, ART_WIDE, ART_HIGH, card->art, &card->wide, &card->high);
 	}
+	for (i = 0; i < sizeof(backs) / sizeof(backs[0]) && !card->has_back && set.art; i++)
+	{
+		snprintf(path, sizeof(path), "%s\\%s", card->folder, backs[i]);
+		card->has_back = load_back(path, card->back);
+	}
+}
+
+/* ---------- the years n ratings in the list: each one is in a file of its own, so they come one by one when
+nothing else is going on. Kept by a number made of the folder's name */
+
+enum { FACTS = 8192, FACT_NONE, FACT_ASKED, FACT_THERE };
+typedef struct { uint32_t number; uint16_t year; uint8_t rating, state; } fact;
+static fact facts[FACTS];
+static char fact_folder[PATH_SIZE];
+static volatile int fact_state = FACT_NONE;
+static int fact_year, fact_rating;
+
+static fact *fact_of(const char *folder)
+{
+	uint32_t number = 2166136261u;
+	int i, tries;
+
+	for (; *folder; folder++)
+		number = (number ^ (uint8_t)*folder) * 16777619u;
+	for (i = number % FACTS, tries = 0; facts[i].state && facts[i].number != number && tries < 64; tries++)
+		i = (i + 1) % FACTS;
+	/* (all of that is taken: the one here makes room) */
+	if (facts[i].number != number)
+		memset(&facts[i], 0, sizeof(facts[i]));
+	facts[i].number = number;
+	return &facts[i];
+}
+
+static void fact_for(const program *one, int *year, int *rating)
+{
+	const fact *it = fact_of(one->folder);
+
+	*year = it->year, *rating = it->rating;
+}
+
+/* on the librarian's thread */
+static void load_fact(void)
+{
+	static about it;
+
+	about_load(&it, fact_folder);
+	fact_year = atoi(it.year);
+	fact_rating = it.rating;
+	fact_state = FACT_THERE;
+}
+
+/* the next one that can be seen n is not known yet */
+static void facts_now(void)
+{
+	int i;
+
+	now.fact = set.art && here == &drives_have ? fact_for : 0;
+	if (fact_state == FACT_THERE)
+	{
+		fact *it = fact_of(fact_folder);
+
+		it->year = (uint16_t)fact_year, it->rating = (uint8_t)fact_rating, it->state = 1;
+		fact_state = FACT_NONE;
+	}
+	if (fact_state != FACT_NONE || !now.fact || !now.ready || now.looking || now.menu || now.files || now.store || now.gallery)
+		return;
+	for (i = now.row - PHAROS_ROWS; i < now.row + PHAROS_ROWS; i++)
+		if (i >= 0 && i < here->shown_count && !fact_of(here->list[here->shown[i]].folder)->state)
+		{
+			snprintf(fact_folder, sizeof(fact_folder), "%s", here->list[here->shown[i]].folder);
+			fact_state = FACT_ASKED;
+			SDL_SemPost(wanted_now);
+			return;
+		}
 }
 
 /* ---------- the gallery: every kind of picture there is of it */
@@ -442,19 +558,22 @@ static const struct { const char *file, *caption; } kinds[] =
 	{ "_resources\\artwork\\dual3d.png", "box n disc" }, { "_resources\\artwork\\opencase.png", "open case" },
 	{ "_resources\\artwork\\cd.png", "disc" }, { "_resources\\artwork\\banner.png", "banner" },
 	{ "_resources\\artwork\\fanart.jpg", "fan art" }, { "fanart.jpg", "fan art" },
-	{ "_resources\\artwork\\synopsis.png", "back" }
+	{ "_resources\\artwork\\synopsis.jpg", "back" }, { "_resources\\artwork\\synopsis.png", "back" },
+	{ "_resources\\artwork\\alt_synopsis.jpg", "the other back" }, { "_resources\\artwork\\cdposter.png", "disc n poster" }
 };
-enum { SHOTS = 16, PAGES = ART_KINDS + SHOTS + 1 };
+enum { SHOTS = 16, PAGES = (ART_KINDS > 16 ? ART_KINDS : 16) + SHOTS + 2 };
+_Static_assert(sizeof(kinds) / sizeof(kinds[0]) <= 16, "PAGES");
 
-static struct { char file[PATH_SIZE + 90]; const char *caption; } pages[PAGES];	/* no file: its words */
+static struct { char file[PATH_SIZE + 90]; const char *caption; int reading; } pages[PAGES];	/* no file: its words */
 static uint32_t big[BIG_WIDE * BIG_HIGH];
 static char big_path[PATH_SIZE + 90];
 static volatile int big_wanted, big_done;
-static int big_wide, big_high;
+static int big_wide, big_high, big_most_wide = BIG_WIDE, big_most_high = BIG_HIGH;
 
 static void add_page(const char *path, const char *caption)
 {
 	snprintf(pages[now.pages].file, sizeof(pages[0].file), "%s", path);
+	pages[now.pages].reading = READ_NOTHING;
 	pages[now.pages++].caption = caption;
 }
 
@@ -464,7 +583,18 @@ static void find_pages(const char *folder)
 	void *state = 0;
 	int i;
 
-	now.pages = now.page = 0;
+	now.pages = now.page = now.skip = 0;
+	/* (what it is comes first, like on the other dashboards) */
+	if (about_any(&now.it))
+	{
+		add_page("", "about");
+		pages[0].reading = READ_STORY;
+		if (here == &drives_have)
+		{
+			add_page("", "all about it");
+			pages[1].reading = READ_FACTS;
+		}
+	}
 	if (here == &emulator_has)
 	{
 		for (i = 0; i < inside.kinds; i++)
@@ -490,24 +620,23 @@ static void find_pages(const char *folder)
 		}
 		folder_stop(&state);
 	}
-	if (now.it.words[0])
-		add_page("", "about");
 }
 
 static void turn_page(int to)
 {
-	now.big_wide = now.reading = 0;
+	now.big_wide = now.reading = now.skip = 0;
 	if (!now.pages)
 		return;
 	now.page = (to + now.pages) % now.pages;
 	now.caption = pages[now.page].caption;
 	if (!pages[now.page].file[0])
 	{
-		now.reading = 1;
+		now.reading = pages[now.page].reading;
 		return;
 	}
 	SDL_LockMutex(lock);
 	snprintf(big_path, sizeof(big_path), "%s", pages[now.page].file);
+	big_most_wide = BIG_WIDE, big_most_high = BIG_HIGH;
 	big_wanted++;
 	SDL_UnlockMutex(lock);
 	SDL_SemPost(wanted_now);
@@ -517,13 +646,14 @@ static void load_big(void)
 {
 	static uint32_t work[BIG_WIDE * BIG_HIGH];
 	char path[sizeof(big_path)];
-	int number, wide, high;
+	int number, wide, high, most_wide, most_high;
 
 	SDL_LockMutex(lock);
 	number = big_wanted;
+	most_wide = big_most_wide, most_high = big_most_high;
 	snprintf(path, sizeof(path), "%s", big_path);
 	SDL_UnlockMutex(lock);
-	load_picture(path, BIG_WIDE, BIG_HIGH, work, &wide, &high);
+	load_picture(path, most_wide, most_high, work, &wide, &high);
 	SDL_LockMutex(lock);
 	/* (somebody who went on already does not want this one) */
 	if (number == big_wanted)
@@ -555,6 +685,11 @@ static int librarian(void *unused)
 			load_big();
 			continue;
 		}
+		if (fact_state == FACT_ASKED)
+		{
+			load_fact();
+			continue;
+		}
 		/* (the main thread does not turn them round while card_ready is 0) */
 		while (card_ready && !going)
 			Sleep(5);
@@ -581,6 +716,8 @@ static void details_now(void)
 {
 	static char last[PATH_SIZE], asked[PATH_SIZE];
 	static DWORD since;
+	static uint32_t wall[HEIGHT * WIDTH];
+	static const details *wall_of;
 	const program *one = picked();
 	const details *card;
 
@@ -588,8 +725,11 @@ static void details_now(void)
 	{
 		shown_card ^= 1;
 		card_ready = 0;
+		wall_of = 0;
 	}
 	card = &shelf_card[shown_card];
+	if (!one || now.looking || !set.art)
+		now.wall = 0;
 	if (!one || now.looking)
 		return;
 	if (strcmp(last, one->folder))
@@ -601,6 +741,14 @@ static void details_now(void)
 	now.art_wide = now.ready ? card->wide : 0;
 	now.art_high = now.ready ? card->high : 0;
 	now.art = card->art;
+	/* (while the list moves it stays the one that it was) */
+	if (now.ready && set.art && wall_of != card)
+	{
+		wall_of = card;
+		now.wall = card->has_back ? wall : 0;
+		if (card->has_back)
+			pharos_wall(card->back, wall);
+	}
 	if (now.ready)
 		now.it = card->it;
 	else
@@ -705,6 +853,8 @@ static void look(void)
 		Sleep(1);
 	check_done = 0;
 	stop_looking = look_done = 0;
+	if (fact_state == FACT_NONE)
+		memset(facts, 0, sizeof(facts));
 	look_where[0] = 0;
 	now.what = look_where;
 	now.looking = now.can_stop = 1;
@@ -744,9 +894,9 @@ static void quiet(void)
 	going = 1;
 	stop_checking = stop_looking = 1;
 	working.stop = 1;
-	mods.stop = 1;
+	mods.stop = shopping.stop = 1;
 	ftp_open(0);
-	for (i = 0; i < 800 && (checking || card_busy || working.running || mods.busy || ftp_still_in() || !drives_ready
+	for (i = 0; i < 800 && (checking || card_busy || working.running || mods.busy || shopping.busy || ftp_still_in() || !drives_ready
 		|| (now.looking && !look_done && !open_done) || (!watcher_out && i < 300)); i++)
 		Sleep(10);
 	snprintf(words, sizeof(words), "waited %d. checking %d card %d work %d mods %d ftp %d watcher out %d", i, checking, card_busy, working.running, mods.busy, ftp_still_in(), watcher_out);
@@ -1125,6 +1275,8 @@ static void press_gallery(int button)
 	{
 	case SDL_CONTROLLER_BUTTON_DPAD_LEFT: turn_page(now.page - 1); break;
 	case SDL_CONTROLLER_BUTTON_DPAD_RIGHT: turn_page(now.page + 1); break;
+	case SDL_CONTROLLER_BUTTON_DPAD_DOWN: now.skip += pharos_more ? 3 : 0; break;
+	case SDL_CONTROLLER_BUTTON_DPAD_UP: now.skip = now.skip > 3 ? now.skip - 3 : 0; break;
 	case SDL_CONTROLLER_BUTTON_A: now.gallery = 0; start(); break;
 	case SDL_CONTROLLER_BUTTON_X:
 		one->favourite ^= 1;
@@ -1253,8 +1405,8 @@ static void next_skin(int way)
 /* ---------- the menus. What each line says is made again after every button */
 
 enum { MENU_MAIN, MENU_SETTINGS, MENU_FILES, MENU_GAME, MENU_MODS, MENU_HARBOR };
-enum { MAIN_LOOK, MAIN_FILES, MAIN_SETTINGS, MAIN_HARBOR, MAIN_RANDOM, MAIN_DISC, MAIN_RESTART, MAIN_OFF, MAIN_ROWS };
-enum { SET_SKIN, SET_SAVER, SET_FTP, SET_PASSWORD, SET_LOCK, SET_CLOCK, SET_ZONE, SET_FAN, SET_LIGHT, SET_EEPROM, SET_CACHES, SET_ROWS };
+enum { MAIN_LOOK, MAIN_FILES, MAIN_STORE, MAIN_SETTINGS, MAIN_HARBOR, MAIN_RANDOM, MAIN_DISC, MAIN_RESTART, MAIN_OFF, MAIN_ROWS };
+enum { SET_SKIN, SET_ART, SET_SAVER, SET_FTP, SET_PASSWORD, SET_LOCK, SET_CLOCK, SET_ZONE, SET_FAN, SET_LIGHT, SET_EEPROM, SET_CACHES, SET_ROWS };
 enum { FILE_PUT, FILE_COPY, FILE_MOVE, FILE_RENAME, FILE_FOLDER, FILE_DELETE, FILE_ALL, FILE_START, FILE_STOP, FILE_LEAVE, FILE_ROWS };
 enum { GAME_START, GAME_MODS, GAME_FAVOURITE, GAME_ART, GAME_FILES, GAME_SAVES, GAME_ROWS };
 enum { MODS_PUT = PATCH_ROWS, MODS_GET, MODS_LOOK, MODS_OTHER, MODS_LINES = PATCH_ROWS + 6 };
@@ -1423,6 +1575,7 @@ static void fill_menu(void)
 		now.menu_title = "back room", now.menu_rows = MAIN_ROWS;
 		rows[MAIN_LOOK] = (pharos_row){ "look for new things", 0, "goes over all the drives again" };
 		rows[MAIN_FILES] = (pharos_row){ "files", 0, "copy, move, delete, rename" };
+		rows[MAIN_STORE] = (pharos_row){ "store", 0, "homebrew from xboxhomebrew.store, right onto a drive" };
 		rows[MAIN_SETTINGS] = (pharos_row){ "settings", 0, "skins, ftp, fan, light, clock" };
 		rows[MAIN_HARBOR] = (pharos_row){ "harbor", harbor.user[0] && !harbor.gone ? harbor.user : "not linked", "friends, discord n game nights" };
 		rows[MAIN_RANDOM] = (pharos_row){ "u pick one", 0, "goes to any game on this shelf" };
@@ -1437,6 +1590,7 @@ static void fill_menu(void)
 		snprintf(fan_words, sizeof(fan_words), set.fan ? "%d%%" : "auto", set.fan);
 		snprintf(zone_words, sizeof(zone_words), "%c%d:%02d", zone < 0 ? '-' : '+', abs(zone) / 60, abs(zone) % 60);
 		rows[SET_SKIN] = (pharos_row){ "skin", dress.name, "left n right. ur own go in the skins folder" };
+		rows[SET_ART] = (pharos_row){ "the games' own art", set.art ? "on" : "off", "their fan art behind it all, years n ratings in the list" };
 		rows[SET_SAVER] = (pharos_row){ "screen saver", saver_words, 0 };
 		rows[SET_FTP] = (pharos_row){ "ftp server", set.ftp ? "on" : "off", "so a pc can put things on here" };
 		rows[SET_PASSWORD] = (pharos_row){ "ftp password", set.password, "the user is xbox" };
@@ -1483,6 +1637,7 @@ static void open_menu(int which)
 }
 
 static void (*when_yes)(void);
+static void open_store(void);
 
 static void ask(const char *title, const char *words, void (*yes)(void))
 {
@@ -1567,7 +1722,8 @@ static void go(const char *to)
 
 static void go_delete(void) { go(0); }
 
-enum { INPUT_RENAME, INPUT_FOLDER, INPUT_PASSWORD };
+enum { INPUT_RENAME, INPUT_FOLDER, INPUT_PASSWORD, INPUT_STORE };
+static void search_store(const char *words);
 static int input_what;
 
 static void ask_input(int what, const char *title, const char *start_with)
@@ -1585,6 +1741,11 @@ static void typed(void)
 
 	now.input = 0;
 	strcpy(name, input);
+	if (input_what == INPUT_STORE)
+	{
+		search_store(name);
+		return;
+	}
 	if (input_what == INPUT_PASSWORD)
 	{
 		if (!name[0] || strlen(name) >= sizeof(set.password))
@@ -1763,6 +1924,11 @@ static void set_line(int way, int pressed)
 				at = i;
 		set.saver = saver_steps[(at + way + count) % count];
 		break;
+	case SET_ART:
+		set.art ^= 1;
+		/* (it comes again, with or without) */
+		shelf_card[shown_card].folder[0] = 0;
+		break;
 	case SET_FTP: set.ftp ^= 1; ftp_open(set.ftp); break;
 	case SET_LOCK: set.open_c ^= 1; ftp_lock(set.open_c ? "" : "C"); break;
 	case SET_CLOCK: set.net_clock ^= 1; break;
@@ -1817,6 +1983,7 @@ static void do_main(void)
 	{
 	case MAIN_LOOK: now.menu = 0; look(); break;
 	case MAIN_FILES: now.menu = 0; show_files("", 0); break;
+	case MAIN_STORE: open_store(); break;
 	case MAIN_SETTINGS: open_menu(MENU_SETTINGS); break;
 	case MAIN_HARBOR:
 		open_menu(MENU_HARBOR);
@@ -1991,6 +2158,212 @@ static void do_game(void)
 	}
 }
 
+/* ---------- the store. shopping.c gets everything, here it is only asked for */
+
+static int store_kind = -1;
+static char store_search[INPUT_SIZE], store_title[60], store_drive[32];
+
+static void show_store(void)
+{
+	const char *kind = store_kind == -1 ? "everything" : store_kind == -2 ? "on this xbox" : shopping.all->kind[store_kind];
+
+	shop_show(shopping.all, store_kind, store_search);
+	snprintf(store_title, sizeof(store_title), store_search[0] ? "%s: \"%.30s\"" : "%s", kind, store_search);
+	now.store = shopping.all;
+	now.store_title = store_title;
+	if (now.store_row >= shopping.all->shown_count)
+		now.store_row = shopping.all->shown_count ? shopping.all->shown_count - 1 : 0;
+}
+
+static void search_store(const char *words)
+{
+	snprintf(store_search, sizeof(store_search), "%s", words);
+	now.store_row = 0;
+	show_store();
+}
+
+static void drive_line(void)
+{
+	unsigned mb = shopping.drives ? shopping.on[shopping.drive].megabytes : 0;
+
+	snprintf(store_drive, sizeof(store_drive), "%c: %u %s free", shopping.drives ? shopping.on[shopping.drive].letter : 'E', mb < 10240 ? mb : mb / 1024, mb < 10240 ? "MB" : "GB");
+}
+
+static void open_store(void)
+{
+	if (shopping.all)
+	{
+		now.store_page = 0;
+		show_store();
+	}
+	else if (!net_there)
+		notice(now.trouble && now.trouble[0] ? now.trouble : "no network");
+	else
+		shopping_go(SHOPPING_LIST, 0, 0);
+}
+
+/* what was put on a drive is on the shelf at once, without going over all of them again */
+static void shelve(const char *folder)
+{
+	char name[PATH_SIZE], where[PATH_SIZE], path[PATH_SIZE];
+	const char *last, *place;
+	int kind;
+
+	if (drive_program(folder))
+		return;
+	stop_checking = 1;
+	while (checking)
+		Sleep(1);
+	strcpy(path, folder);
+	manager_split(path, where, &last);
+	library_name(name, sizeof(name), last);
+	place = where + 3;
+	kind = !strcmp(place, "Games") ? KIND_GAME : !strcmp(place, "Emulators") ? KIND_EMULATOR : KIND_APP;
+	library_add(&drives_have, folder, name, kind);
+	library_finish(&drives_have);
+	library_load_marks(&drives_have, MARKS_FILE);
+	if (looked_all || file_exists(LIST_FILE))
+		library_save(&drives_have, LIST_FILE);
+	library_show(&drives_have, here == &drives_have ? now.shelf : outside.shelf, here == &drives_have ? now.search : outside.search);
+	if (now.row >= here->shown_count)
+		now.row = here->shown_count ? here->shown_count - 1 : 0;
+}
+
+/* once for every picture: what its thread is at, n what came of it */
+static void store_now(void)
+{
+	if (shopping.busy)
+	{
+		now.doing = shopping.stop ? "stopping" : shopping.step;
+		now.doing_what = shopping.name, now.doing_percent = shopping.percent, now.doing_stop = shopping.can_stop && !shopping.stop;
+	}
+	if (!shopping.done || shopping.busy)
+		return;
+	shopping.done = 0;
+	if (shopping.what == SHOPPING_LIST && shopping.good)
+	{
+		store_kind = -1;
+		store_search[0] = 0;
+		now.store_row = now.store_page = 0;
+		show_store();
+	}
+	else if (shopping.what == SHOPPING_OPEN && shopping.good)
+	{
+		now.store_page = 1;
+		now.skip = 0;
+		now.store_one = &shopping.one;
+		now.store_folder = shopping.folder;
+		now.store_drive = store_drive;
+		drive_line();
+		now.big_wide = 0;
+		if (shopping.cover[0])
+		{
+			SDL_LockMutex(lock);
+			snprintf(big_path, sizeof(big_path), "%s", shopping.cover);
+			big_most_wide = ART_WIDE, big_most_high = ART_HIGH;
+			big_wanted++;
+			SDL_UnlockMutex(lock);
+			SDL_SemPost(wanted_now);
+		}
+	}
+	else if (shopping.what == SHOPPING_GET && shopping.good)
+		shelve(shopping.folder);
+	if (shopping.words[0])
+		notice(shopping.words);
+}
+
+static void before_store_start(void)
+{
+	program *one = drive_program(shopping.folder);
+
+	if (!one)
+		return;
+	library_played(&drives_have, one - drives_have.list);
+	library_save_marks(&drives_have, MARKS_FILE);
+}
+
+static void press_store(int button)
+{
+	shop *all = shopping.all;
+	int count = all->shown_count, c, picked_one = count ? all->shown[now.store_row] : 0;
+
+	if (now.store_page)
+	{
+		const shop_app *app = &all->list[picked_one];
+		int can_get = !shopping.one.refuse[0], in = shopping.folder[0] != 0;
+
+		switch (button)
+		{
+		case SDL_CONTROLLER_BUTTON_B:
+			now.store_page = 0;
+			/* (on the shelf of what is here it can be a new one) */
+			if (store_kind == -2)
+				show_store();
+			break;
+		case SDL_CONTROLLER_BUTTON_DPAD_DOWN: now.skip += pharos_more ? 3 : 0; break;
+		case SDL_CONTROLLER_BUTTON_DPAD_UP: now.skip = now.skip > 3 ? now.skip - 3 : 0; break;
+		case SDL_CONTROLLER_BUTTON_A:
+			if (in)
+			{
+				if (may_leave())
+					start_folder(shopping.folder, before_store_start);
+			}
+			else if (can_get)
+				shopping_go(SHOPPING_GET, picked_one, 0);
+			break;
+		case SDL_CONTROLLER_BUTTON_X:
+			if (!in && can_get)
+			{
+				shopping_pick(1);
+				drive_line();
+			}
+			else if (in && can_get && app->here == SHOP_OLD)
+				shopping_go(SHOPPING_GET, picked_one, 0);
+			break;
+		}
+		return;
+	}
+	switch (button)
+	{
+	case SDL_CONTROLLER_BUTTON_DPAD_UP: if (count) now.store_row = (now.store_row + count - 1) % count; break;
+	case SDL_CONTROLLER_BUTTON_DPAD_DOWN: if (count) now.store_row = (now.store_row + 1) % count; break;
+	case SDL_CONTROLLER_BUTTON_DPAD_LEFT:
+	case SDL_CONTROLLER_BUTTON_DPAD_RIGHT:
+	case SDL_CONTROLLER_BUTTON_X:
+		/* everything, each kind, n what is on here: round n round */
+		c = store_kind == -2 ? all->kinds + 1 : store_kind + 1;
+		c = (c + (button == SDL_CONTROLLER_BUTTON_DPAD_LEFT ? all->kinds + 1 : 1)) % (all->kinds + 2);
+		store_kind = c == all->kinds + 1 ? -2 : c - 1;
+		now.store_row = 0;
+		show_store();
+		break;
+	case SDL_CONTROLLER_BUTTON_LEFTSHOULDER:
+		if (!count)
+			break;
+		c = tolower((unsigned char)all->list[picked_one].name[0]);
+		while (now.store_row < count && tolower((unsigned char)all->list[all->shown[now.store_row]].name[0]) == c)
+			now.store_row++;
+		now.store_row %= count;
+		break;
+	case SDL_CONTROLLER_BUTTON_RIGHTSHOULDER: ask_input(INPUT_STORE, "a name, or who made it", store_search); break;
+	case SDL_CONTROLLER_BUTTON_A:
+		if (!count)
+			break;
+		if (!net_there)
+			notice(now.trouble && now.trouble[0] ? now.trouble : "no network");
+		else
+			shopping_go(SHOPPING_OPEN, picked_one, 1);
+		break;
+	case SDL_CONTROLLER_BUTTON_B:
+		if (store_search[0])
+			search_store("");
+		else
+			now.store = 0;
+		break;
+	case SDL_CONTROLLER_BUTTON_START: now.store = 0; now.menu = 0; break;
+	}
+}
+
 static void press_menu(int button)
 {
 	int way = button == SDL_CONTROLLER_BUTTON_DPAD_LEFT ? -1 : 1;
@@ -2112,6 +2485,7 @@ static void tick(void)
 	}
 	now.doing = mods.busy ? mods.stop ? "stopping" : mods.step : 0;
 	now.doing_what = mods.name, now.doing_percent = mods.percent, now.doing_stop = mods.can_stop && !mods.stop;
+	store_now();
 	if (mods.done && !mods.busy)
 	{
 		mods.done = 0;
@@ -2152,7 +2526,7 @@ static void tick(void)
 		set.fan = 0;
 		notice("it got too hot, the fan is on auto again");
 	}
-	if (set.saver && !now.saver && !now.looking && !working.running && !mods.busy && time - touched > (DWORD)set.saver * 60000)
+	if (set.saver && !now.saver && !now.looking && !working.running && !mods.busy && !shopping.busy && time - touched > (DWORD)set.saver * 60000)
 		now.saver = 1;
 }
 
@@ -2162,7 +2536,7 @@ static void take_wish(void)
 	char path[PATH_SIZE + 20], device[PATH_SIZE + 60];
 	int what;
 
-	if (!drives_ready || mods.busy || !(what = ftp_wish(path, sizeof(path))))
+	if (!drives_ready || mods.busy || shopping.busy || !(what = ftp_wish(path, sizeof(path))))
 		return;
 	/* (the answer goes out first) */
 	Sleep(300);
@@ -2193,6 +2567,12 @@ static void press(int button)
 	{
 		if (button == SDL_CONTROLLER_BUTTON_B)
 			mods.stop = 1;
+		return;
+	}
+	if (shopping.busy)
+	{
+		if (button == SDL_CONTROLLER_BUTTON_B && shopping.can_stop)
+			shopping.stop = 1;
 		return;
 	}
 	now.notice[0] = 0;
@@ -2231,6 +2611,11 @@ static void press(int button)
 		case SDL_CONTROLLER_BUTTON_B:
 		case SDL_CONTROLLER_BUTTON_RIGHTSHOULDER: now.typing = 0; now.input = 0; break;
 		}
+		return;
+	}
+	if (now.store)
+	{
+		press_store(button);
 		return;
 	}
 	if (now.menu)
@@ -2366,7 +2751,9 @@ static void scroll(void)
 	DWORD time = GetTickCount();
 	int step;
 
-	if (now.looking || now.gallery || now.menu || now.files || now.ask || !here->shown_count || left == right)
+	int *row = now.store ? &now.store_row : &now.row, count = now.store ? now.store->shown_count : here->shown_count;
+
+	if (now.looking || now.gallery || (now.menu && !now.store) || now.files || now.ask || now.store_page || shopping.busy || !count || left == right)
 	{
 		way = 0;
 		return;
@@ -2381,8 +2768,8 @@ static void scroll(void)
 		return;
 	last = time;
 	step = time - since < 700 ? 1 : time - since < 1800 ? 4 : 12;
-	now.row += way * step;
-	now.row = now.row < 0 ? 0 : now.row >= here->shown_count ? here->shown_count - 1 : now.row;
+	*row += way * step;
+	*row = *row < 0 ? 0 : *row >= count ? count - 1 : *row;
 }
 
 /* the kernel needs all the time it can get for the drives: the screen is only drawn
@@ -2459,8 +2846,9 @@ int main(void)
 		if (now.notice[0] && GetTickCount() - notice_since > NOTICE_TIME)
 			now.notice[0] = 0;
 		details_now();
+		facts_now();
 		/* (nothing writes in big while it shows: a new one is only wanted after big_wide is 0) */
-		if (now.gallery && now.pages && !now.reading && !now.big_wide && big_done == big_wanted)
+		if (((now.gallery && now.pages && !now.reading) || (now.store_page && shopping.cover[0])) && !now.big_wide && big_done == big_wanted)
 			now.big = big, now.big_wide = big_wide, now.big_high = big_high;
 		pharos_draw(&now, GetTickCount());
 		show();

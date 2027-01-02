@@ -271,11 +271,11 @@ static int in_parts(parts *with, char *data, int have)
 
 /* what is behind the head is in data already. size 0: till the last part, or
 without parts till the other side says that was all */
-static const char *save(wire *from, char *data, int have, uint32_t size, int chunked, const char *path, volatile int *percent)
+static const char *save(wire *from, char *data, int have, uint32_t size, uint32_t biggest, int chunked, const char *path, volatile int *percent)
 {
 	parts part = { chunked ? PART_SIZE : NOT_IN_PARTS, 0, 0 };
 	file to = file_create(path);
-	uint32_t done = 0, most = size ? size : BIGGEST;
+	uint32_t done = 0, most = size ? size : biggest;
 	const char *wrong = 0;
 	int over = 0;
 
@@ -323,6 +323,11 @@ static const char *save(wire *from, char *data, int have, uint32_t size, int chu
 }
 
 const char *fetch_file(const char *link, const char *path, fetch_find find, fetch_luck luck, volatile int *percent, const volatile long *stop)
+{
+	return fetch_most(link, path, BIGGEST, find, luck, percent, stop);
+}
+
+const char *fetch_most(const char *link, const char *path, uint32_t most, fetch_find find, fetch_luck luck, volatile int *percent, const volatile long *stop)
 {
 	char host[100], where[2000], next[2000], from[2000], text[24], *data = malloc(PIECE + 1), *end = 0;
 	unsigned char address[4];
@@ -397,8 +402,12 @@ const char *fetch_file(const char *link, const char *path, fetch_find find, fetc
 				break;
 			}
 			got = line_of(data, "content-length", text, sizeof(text));
-			if (got && strspn(text, "0123456789") == strlen(text) && strlen(text) < 10)
-				size = (uint32_t)strtoul(text, 0, 10);
+			if (got && strspn(text, "0123456789") == strlen(text) && strlen(text) < 11)
+			{
+				unsigned long long all = strtoull(text, 0, 10);
+
+				size = all > 0xFFFFFFFE ? 0xFFFFFFFF : (uint32_t)all;
+			}
 			/* (without it only the parts or https know if all of it came) */
 			chunked = line_of(data, "transfer-encoding", from, sizeof(from));
 			if (chunked)
@@ -407,13 +416,13 @@ const char *fetch_file(const char *link, const char *path, fetch_find find, fetc
 				wrong = "that site does not say how big it is";
 			else if (!chunked && !size && (got || !safe))
 				wrong = "that site does not say how big it is";
-			else if (size > BIGGEST)
+			else if (size > most)
 				wrong = "thats too big for in here. get it on a pc";
 			else
 			{
 				have -= (int)(end + 4 - data);
 				memmove(data, end + 4, (size_t)have);
-				wrong = save(&with, data, have, size, chunked, path, percent);
+				wrong = save(&with, data, have, size, most, chunked, path, percent);
 			}
 		}
 		break;

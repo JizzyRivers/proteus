@@ -1919,6 +1919,184 @@ class Launcher(unittest.TestCase):
             self.assertNotIn('recalled', self.run_cli(**where))
 
 
+class Shop(unittest.TestCase):
+    """src/shop.c n the part of unzip.c that goes from file to file"""
+    @classmethod
+    def setUpClass(cls):
+        cls.built = tempfile.TemporaryDirectory()
+        cls.cli = Path(cls.built.name) / 'shop'
+        subprocess.run(['gcc', '-std=c99', '-D_DEFAULT_SOURCE', '-g', '-O1', '-Wall', '-Wextra', '-Werror', '-Wno-format-truncation',
+                        '-fsanitize=address,undefined', '-fno-sanitize-recover=all', '-o', cls.cli, HERE / 'shop.c', HERE / 'files_posix.c',
+                        HERE / '../src/shop.c', HERE / '../src/unzip.c'], check=True)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.built.cleanup()
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+
+    def run_it(self, *words, **env):
+        done = subprocess.run([self.cli, *words], capture_output=True, text=True, env={**os.environ, **env}, timeout=60)
+        self.assertEqual((done.returncode, done.stderr), (0, ''))
+        return done.stdout.strip('\n')
+
+    def page(self, name, what):
+        (self.root / name).write_text(json.dumps(what, ensure_ascii=name.startswith('u')), encoding='utf8')
+        return self.root / name
+
+    def zip(self, files, how=zipfile.ZIP_DEFLATED):
+        path = self.root / 'it.zip'
+        with zipfile.ZipFile(path, 'w', how) as out:
+            for name, data in files.items():
+                out.writestr(name, data)
+        return path
+
+    def inside(self, folder):
+        return {one.relative_to(folder).as_posix(): one.read_bytes() for one in folder.rglob('*') if one.is_file()}
+
+    @staticmethod
+    def app(number, name, **more):
+        return {'id': f'id{number}', 'name': name, 'author': 'somebody', 'category': 'Games', 'description': 'words', 'latest_version': 'v1', **more}
+
+    def test_list(self):
+        one = self.page('u1', [self.app(1, 'zebra', description='a "b"\n\n c\\d {[', category='Applications'), self.app(2, 'Caf\u00e9 \u2019n \U0001f600', requires=[{'name': 'x', 'versions': ['}']}])])
+        two = self.page('2', [self.app(2, 'twice'), self.app(3, 'B\u00e4r', author='Zebra man'), {'name': 'no id'}, self.app('../x', 'bad'), 7])
+        self.assertEqual(self.run_it('list', one, two).split('\n'), ['page 2', 'page 5', "id3|Bar|Zebra man|Games|0|words",
+                         "id2|Cafe 'n ?|somebody|Games|0|words", 'id1|zebra|somebody|Applications|0|a "b" c\\d {['])
+        self.assertEqual(self.run_it('list', one, two, '-s', 'ZEB').count('|somebody|') + self.run_it('list', one, two, '-s', 'ZEB').count('|Zebra man|'), 2)
+        self.assertEqual(len(self.run_it('list', one, two, '-k', '0').split('\n')), 3)
+        self.assertEqual(self.run_it('list', self.page('3', {'error': 'no'})), 'page -1')
+        self.assertEqual(self.run_it('list', self.page('3', [])), 'page 0')
+
+    def test_list_that_breaks_off(self):
+        text = json.dumps([self.app(1, 'one', description='a\u00e9\n'), self.app(2, 'two', requires=[{'name': 'x'}])]).encode()
+        for length in range(1, len(text)):
+            (self.root / 'cut').write_bytes(text[:length])
+            self.assertTrue(self.run_it('list', self.root / 'cut').startswith('page '))
+
+    def versions(self, **more):
+        one = {'id': 'ver2', 'version': '2.0', 'release_date': '04-02-2009', 'changelog': 'new\nthings', 'install': None,
+               'downloads': [{'type': 'LOCAL_FILE', 'url': 'old.zip', 'sizeBytes': 10}, {'type': 'LOCAL_FILE', 'url': 'it.ZIP', 'sizeBytes': 2700000000},
+                             {'type': 'EXTERNAL_URL', 'url': 'https://a/b.zip', 'sizeBytes': 4000000000}]}
+        return {'id': 'app1', 'versions': [{**one, **more.pop('version', {})}, {'id': 'ver1'}], **more}
+
+    def test_one(self):
+        ask = lambda what, kind='Games': self.run_it('one', self.page('v', what), kind).split('|')
+        self.assertEqual(ask(self.versions(requires=[{'name': 'Halo', 'versions': 'US'}, {'name': 'B'}], resources={'url': '/api/resources/app1', 'sizeBytes': 5})),
+                         ['1', 'app1', 'ver2', '2.0', '04-02-2009', '1', '2700000000', 'Halo (US), B', '/api/resources/app1', '', 'new things'])
+        self.assertEqual(ask(self.versions(resources={'url': 'https://elsewhere/x', 'sizeBytes': 5}))[8], '')
+        self.assertEqual(ask(self.versions(resources=None))[8:10], ['', ''])
+        self.assertIn('modchip', ask(self.versions(), 'Firmware')[9])
+        self.assertIn('another game', ask(self.versions(version={'install': {'game': 'tsfp'}}))[9])
+        self.assertIn('no .zip', ask(self.versions(version={'downloads': []}))[9])
+        self.assertEqual(ask({'id': 'app1', 'versions': []})[0], '0')
+        self.assertEqual(ask(self.versions(version={'id': '../../x'}))[0], '0')
+
+    def test_put(self):
+        noise = bytes(random.Random(1).randrange(256) for _ in range(150_000))
+        long = (b'abc' * 30_000 + noise + b'\0' * 200_000) * 2
+        files = {'default.xbe': b'XBEH' * 9000, 'data/one.bin': long, 'data/deep/er/x': b'', 'data/noise': noise, 'media/game.xbe': b'another'}
+        for name, how in (('packed', zipfile.ZIP_DEFLATED), ('stored', zipfile.ZIP_STORED)):
+            for front in ('', 'A Wrapper v1/'):
+                folder = self.root / 'Games' / (name + str(len(front)))
+                put = self.zip({**{front + file: data for file, data in files.items()}, **({'readme.txt': 'outside'} if front else {})}, how)
+                self.assertEqual(self.run_it('put', put, folder), 'good 5 0 0')
+                self.assertEqual(self.inside(folder), files)
+
+    def test_put_all_kinds_of_deflate(self):
+        import zlib
+        data = b''.join(bytes([i * i % 251]) * (i % 300) for i in range(2000))
+        for level in (0, 1, 9):
+            for strategy in (zlib.Z_DEFAULT_STRATEGY, zlib.Z_FIXED, zlib.Z_HUFFMAN_ONLY, zlib.Z_RLE):
+                path = self.zip({'default.xbe': b'x'})
+                real = zlib.compressobj
+                with zipfile.ZipFile(path, 'w', zipfile.ZIP_DEFLATED) as out:
+                    zipfile.zlib.compressobj = lambda *_: real(level, zlib.DEFLATED, -15, 8, strategy)
+                    try:
+                        out.writestr('default.xbe', data)
+                    finally:
+                        zipfile.zlib.compressobj = real
+                folder = self.root / f'{level}{strategy}'
+                self.assertEqual(self.run_it('put', path, folder), 'good 1 0 0')
+                self.assertEqual(self.inside(folder), {'default.xbe': data})
+
+    def test_which_program(self):
+        folder = self.root / 'x'
+        self.assertEqual(self.run_it('put', self.zip({'kobox.xbe': 'k', 'data/a': 'a'}), folder), 'good 2 0 0')
+        self.assertEqual(self.inside(folder), {'default.xbe': b'k', 'data/a': b'a'})
+        for files, why in (({'a.xbe': '1', 'b.xbe': '2'}, 'more than one'), ({'a.bin': '1'}, 'no program'), ({'default.xbe': ''}, 'no program')):
+            self.assertIn(why, self.run_it('put', self.zip(files), self.root / 'y'))
+            self.assertFalse((self.root / 'y').exists())
+        (self.root / 'it.zip').write_bytes(b'<html>no</html>' * 10)
+        self.assertIn('broken', self.run_it('put', self.root / 'it.zip', self.root / 'y'))
+
+    def test_nothing_gets_out(self):
+        files = {'default.xbe': 'x', '../up': '1', 'a/../../up': '2', '/root': '3', 'C:\\evil': '4', 'a\\..\\..\\up': '5', 'q?': '6', 'n' * 43: '7', 'ok/' + 'n' * 42: '8', './dot': '9'}
+        out = self.run_it('put', self.zip(files), self.root / 'in' / 'x')
+        self.assertEqual(out, 'good 2 8 0')
+        self.assertEqual(self.inside(self.root), {'it.zip': (self.root / 'it.zip').read_bytes(), 'in/x/default.xbe': b'x', 'in/x/ok/' + 'n' * 42: b'8'})
+
+    def test_broken_or_stopped(self):
+        """a new one is gone again, one that was there still starts"""
+        whole = self.zip({'default.xbe': 'new', 'a/b/one': bytes(300_000), 'two': os.urandom(200_000)}).read_bytes()
+        there = self.root / 'there'
+        there.mkdir()
+        (there / 'default.xbe').write_text('old')
+        bad = bytearray(whole)
+        bad[len(whole) - 1000] ^= 1
+        for data, env, why in ((bad, {}, 'broke'), (whole, {'RECOMP_FULL': '310000'}, 'broke'), (whole, {'SHOP_STOP': '4'}, 'stopped')):
+            (self.root / 'it.zip').write_bytes(data)
+            self.assertIn(why, self.run_it('put', self.root / 'it.zip', self.root / 'new', **env))
+            self.assertFalse((self.root / 'new').exists())
+            self.assertIn(why, self.run_it('put', self.root / 'it.zip', there, 'update', **env))
+            self.assertEqual((there / 'default.xbe').read_text(), 'old')
+        self.assertIn('already', self.run_it('put', self.root / 'it.zip', there))
+
+    def test_update(self):
+        folder = self.root / 'x'
+        self.run_it('put', self.zip({'default.xbe': '1', 'set.ini': 'theirs', 'data': 'one'}), folder)
+        (folder / 'set.ini').write_text('mine')
+        (folder / 'save').write_text('a save')
+        self.assertEqual(self.run_it('put', self.zip({'v2/default.xbe': '2', 'v2/set.ini': 'theirs 2', 'v2/data': 'two'}), folder, 'update'), 'good 3 0 0')
+        self.assertEqual(self.inside(folder), {'default.xbe': b'2', 'set.ini': b'theirs 2', 'set.ini.old': b'mine', 'data': b'two', 'save': b'a save'})
+
+    def test_extra(self):
+        folder = self.root / 'x'
+        self.run_it('put', self.zip({'default.xbe': '1'}), folder)
+        self.assertTrue(self.run_it('extra', self.zip({'default.tbn': 't', '_resources/default.xml': 'x', '_resources/artwork/fanart.jpg': 'f', 'default.xbe': 'evil', 'data/x': 'no', '_resources/a.xbe': 'no'}), folder).startswith('good'))
+        self.assertEqual(self.inside(folder), {'default.xbe': b'1', 'default.tbn': b't', '_resources/default.xml': b'x', '_resources/artwork/fanart.jpg': b'f'})
+
+    def test_records(self):
+        records = self.root / 'apps.txt'
+        for name in ('a', 'b'):
+            (self.root / name).mkdir()
+            (self.root / name / 'default.xbe').write_text('x')
+        self.assertTrue(self.run_it('where', records, 'id1').startswith('nowhere'))
+        self.run_it('record', records, 'id1', 'v0', self.root / 'a')
+        self.run_it('record', records, 'id2', 'v1', self.root / 'b')
+        self.run_it('record', records, 'id3', 'v1', self.root / 'gone')
+        page = self.page('1', [self.app(1, 'a'), self.app(2, 'b'), self.app(3, 'c')])
+        here = lambda: [line.split('|')[4] for line in self.run_it('list', page, '-r', records).split('\n')[1:]]
+        self.assertEqual(here(), ['2', '1', '0'])
+        self.assertEqual(len(self.run_it('list', page, '-r', records, '-k', '-2').split('\n')), 3)
+        self.run_it('record', records, 'id1', 'v1', self.root / 'a')
+        self.assertEqual(here(), ['1', '1', '0'])
+        self.assertEqual(records.read_text().count('id1'), 1)
+        self.assertTrue(self.run_it('where', records, 'id1').startswith(str(self.root / 'a')))
+
+    def test_folder(self):
+        ask = lambda name: self.run_it('folder', self.root, name).rsplit(' ', 3)[0].replace(str(self.root) + '/', '')
+        self.assertEqual(ask('Quake 3: Arena'), 'Quake 3 Arena')
+        self.assertEqual(ask('What?..'), 'What')
+        self.assertEqual(ask('../..'), 'none')
+        (self.root / 'Game').mkdir()
+        self.assertEqual(ask('Game'), 'Game 2')
+        self.assertLessEqual(len(ask('x' * 80)), 42)
+
+
 class Here(unittest.TestCase):
     """src/online/here.c with a store made here: who is in the launcher, their friends and their Discord"""
     SECRET = b'ABCDEFGHJKLMNPQR'

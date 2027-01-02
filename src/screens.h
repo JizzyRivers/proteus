@@ -10,9 +10,10 @@ going on. test/preview.c makes pictures of them on a pc. */
 #include "linking.h"
 #include "patches.h"
 #include "recomp.h"
+#include "shop.h"
 #include "update.h"
 
-enum { LOOKING, GAMES, GAME, WORKING, ACCOUNT, FEATURES, PATCH_LIST, PATCHES, PICK, BROWSE, STOCK, NEWS };
+enum { LOOKING, GAMES, GAME, WORKING, ACCOUNT, FEATURES, PATCH_LIST, PATCHES, PICK, BROWSE, STOCK, NEWS, STORE, STORE_APP };
 /* what the question on NEWS is about: a new launcher, new versions for games, or ones that only have to go in the games */
 enum { NEWS_ITSELF = 1, NEWS_GAMES, NEWS_BUILD };
 enum { NEWS_NAMES = 4 };
@@ -55,6 +56,11 @@ typedef struct
 	int news, news_count;	/* what is new and waits for a yes, and how many that are */
 	char news_name[NEWS_NAMES][UPDATE_NAME];
 	int later;				/* the new launcher had a no: it asks again the next time */
+	/* the store: what is in it, which kind is shown (-1 all, -2 what is on here), and the one that is open */
+	const shop *store;
+	int store_kind, store_app, store_skip;	/* skip: lines of its words that are read */
+	const shop_version *store_one;
+	char store_folder[PATH_SIZE], store_drive[32];	/* where it is, "" if it is not here, or where it would go */
 	char newest[RECOMP_VERSION];	/* of the launcher, "" when this is it */
 } view;
 

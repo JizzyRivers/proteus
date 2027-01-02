@@ -14,6 +14,7 @@ typedef struct
 	char skin[43];			/* a folder in skins, "" is the clay one */
 	char password[32];		/* of the ftp server */
 	int ftp, open_c;
+	int art;			/* 1: the games' own pictures behind everything, 0: always the clay */
 	int saver;			/* minutes, 0 never */
 	int fan;			/* percent, 0: the xbox does it itself */
 	int light;

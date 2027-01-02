@@ -2,8 +2,8 @@
 
 PREVIEW.C: pictures of every screen without an Xbox, and how long they take.
 
-  cc -O2 -Isrc -Wa,-Isrc -o preview test/preview.c src/screens.c src/proteus.c src/draw.c -lm
-  ./preview FOLDER      writes .bmp files */
+  cc -O2 -Isrc -Wa,-Isrc -o preview test/preview.c src/screens.c src/proteus.c src/draw.c src/shop.c src/unzip.c test/files_posix.c -lm
+  ./preview FOLDER [APPS.json]     writes .bmp files */
 
 #include "draw.h"
 #include "proteus.h"
@@ -145,6 +145,42 @@ int main(int count, char **words)
 	v.screen = GAMES, v.later = 1, strcpy(v.newest, "0.9.8");
 	shot(&v, "later", 400);
 	v.newest[0] = v.later = 0;
+	v.link.getting[0] = 0;
+	{
+		static shop store;
+		static char text[200000];
+		static shop_version one = { .version = "2026-12-29d", .size = 123 << 20 };
+		FILE *in = count > 2 ? fopen(words[2], "rb") : 0;
+
+		/* (a page of /api/apps) */
+		shop_begin(&store);
+		if (in)
+		{
+			text[fread(text, 1, sizeof(text) - 1, in)] = 0;
+			fclose(in);
+			shop_add(&store, text);
+			shop_finish(&store);
+			store.list[2].here = SHOP_HERE, store.list[4].here = SHOP_OLD;
+			v.screen = STORE, v.store = &store, v.store_kind = -1, v.row = 3;
+			shot(&v, "store", 1000);
+			v.screen = STORE_APP, v.store_app = 5, v.store_one = &one;
+			strcpy(v.store_drive, "F: 120.4 GB free");
+			shot(&v, "store_app", 1000);
+			for (i = 0; i < store.count; i++)
+				if (strlen(store.list[i].words) > strlen(store.list[v.store_app].words))
+					v.store_app = i;
+			v.store_skip = 4, strcpy(one.needs, "Halo: Combat Evolved (US), Gauntlet Dark Legacy (US)");
+			strcpy(v.store_folder, "F:\\Games\\Some Game With Quite A Long Name"), store.list[v.store_app].here = SHOP_OLD;
+			shot(&v, "store_old", 1000);
+			v.outcome = WENT_WELL, strcpy(v.notice, "its in F:\\Games\\Some Game With Quite A Long Name");
+			shot(&v, "store_done", 1000);
+			v.outcome = 0, v.store_folder[0] = 0, strcpy(one.refuse, "thats for ur modchip or ur bios, get it on a pc");
+			shot(&v, "store_no", 1000);
+		}
+		v.screen = STORE, v.store = 0, strcpy(v.notice, "no network: the cable is not in");
+		shot(&v, "store_none", 1000);
+		v.screen = GAMES, v.row = 0;
+	}
 	strcpy(v.link.trouble, "no internet: the router is there, the rest is not");
 	shot(&v, "no-network", 400);
 	v.link.trouble[0] = 0;

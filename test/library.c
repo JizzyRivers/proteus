@@ -197,6 +197,23 @@ int main(int count, char **words)
 		about_read(&it, page);
 		CHECK(!strcmp(it.title, "Tom & Jerry") && !it.maker[0] && !strcmp(it.genre, "Sports, Soccer"));
 		CHECK(!strcmp(it.year, "2002") && it.title_id == 0x4541000B && !strcmp(it.words, "One two three"));
+		CHECK(!strcmp(it.seller, "") || it.seller[0]);
+		about_read(&it, "<publisher>A &amp; B</publisher><esrb>T</esrb><esrb_descriptors>Blood</esrb_descriptors><rating>8.3 / 10</rating><features_online/>"
+			"<features_general>Players 1-4</features_general><release_date>N/A</release_date><year>2007</year><platform>Wii</platform>");
+		CHECK(!strcmp(it.seller, "A & B") && !strcmp(it.age, "T") && !strcmp(it.age_why, "Blood") && it.rating == 83 && !it.online[0]);
+		CHECK(!strcmp(it.features, "Players 1-4") && !strcmp(it.year, "2007") && !it.date[0] && !strcmp(it.platform, "Wii") && about_any(&it));
+		about_read(&it, "<rating>10</rating>");
+		CHECK(it.rating == 100);
+		about_read(&it, "<rating>4/5</rating>");
+		CHECK(it.rating == 80);
+		about_read(&it, "<rating>83</rating>");
+		CHECK(it.rating == 83);
+		about_read(&it, "<rating>none</rating>");
+		CHECK(!it.rating && !about_any(&it));
+		about_read(&it, "<rating>nan</rating>");
+		CHECK(!it.rating);
+		about_read(&it, "<rating>-3 / 0</rating>");
+		CHECK(!it.rating);
 		about_read(&it, "<title>never ends");
 		CHECK(!it.title[0] && !it.title_id);
 		about_read(&it, "");

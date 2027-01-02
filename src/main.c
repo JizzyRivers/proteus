@@ -14,6 +14,7 @@ test/testgame on E:, so all of it can be tried without a real game. */
 #include "pads.h"
 #include "remote.h"
 #include "screens.h"
+#include "shopping.h"
 #include "sound.h"
 #include "tune.h"
 #include "update.h"
@@ -1206,6 +1207,155 @@ static void press_patches(int button)
 	}
 }
 
+/* ---------- the store */
+
+/* he works till its thread is through. 1 if that went well */
+static int shop_now(int what, int chosen, const char *name)
+{
+	now.sheet = 0;
+	snprintf(now.getting, sizeof(now.getting), "%s", name);
+	busy(0);
+	now.can_stop = 1;
+	shopping_go(what, chosen, 0);
+	while (shopping.busy)
+	{
+		now.can_stop = shopping.can_stop;
+		now.resting = shopping.step && !strncmp(shopping.step, "unpacking", 9) ? -1 : now.resting < 0 ? 0 : now.resting;
+		if (draw_progress(shopping.percent, shopping.name[0] ? shopping.name : shopping.step))
+			shopping.stop = 1;
+		Sleep(30);
+	}
+	now.resting = patches_resting(STOCK_FILE);
+	now.can_stop = now.unpacking = 0;
+	now.getting[0] = 0;
+	now.what = "";
+	now.outcome = shopping.good ? NOTHING : WENT_WRONG;
+	linking_get(&now.link);
+	/* (why there is no network says more than that a site was not found) */
+	snprintf(now.notice, sizeof(now.notice), "%s", !shopping.good && !shopping.stop && now.link.trouble[0] ? now.link.trouble : shopping.words);
+	return shopping.good;
+}
+
+static void store_drive(void)
+{
+	int tenths = shopping.drives ? (int)((uint64_t)shopping.on[shopping.drive].megabytes * 10 / 1024) : 0;
+
+	snprintf(now.store_drive, sizeof(now.store_drive), "%c: %d.%d GB free", shopping.drives ? shopping.on[shopping.drive].letter : 'E', tenths / 10, tenths % 10);
+}
+
+static void open_store(void)
+{
+	now.store_kind = -1;
+	if (!shopping.all)
+		shop_now(SHOPPING_LIST, 0, "the store");
+	else
+		shop_show(shopping.all, -1, "");
+	now.store = shopping.all;
+	now.screen = STORE;
+	now.row = 0;
+}
+
+static void open_app(void)
+{
+	int row = now.row, chosen = shopping.all->shown[row];
+
+	now.store_app = chosen;
+	now.store_skip = 0;
+	if (!shop_now(SHOPPING_OPEN, chosen, shopping.all->list[chosen].name))
+	{
+		now.screen = STORE;
+		now.row = row;
+		return;
+	}
+	now.store_one = &shopping.one;
+	snprintf(now.store_folder, sizeof(now.store_folder), "%s", shopping.folder);
+	store_drive();
+	now.chosen = row;
+	now.screen = STORE_APP;
+}
+
+static void get_app(void)
+{
+	int good = shop_now(SHOPPING_GET, now.store_app, shopping.all->list[now.store_app].name);
+
+	snprintf(now.store_folder, sizeof(now.store_folder), "%s", shopping.folder);
+	now.outcome = good ? WENT_WELL : WENT_WRONG;
+	now.screen = STORE_APP;
+}
+
+static int store_letter(int row) { return shopping.all->list[shopping.all->shown[row]].name[0] | 32; }
+
+static void press_store(int button)
+{
+	shop *all = shopping.all;
+	int rows = all ? all->shown_count : 0, row = now.row, way = button == SDL_CONTROLLER_BUTTON_DPAD_RIGHT ? 1 : -1, letter_there;
+	char path[PATH_SIZE + 16];
+
+	now.outcome = NOTHING;
+	if (now.screen == STORE_APP)
+	{
+		int can_get = !shopping.one.refuse[0], here = now.store_folder[0], old = all->list[now.store_app].here == SHOP_OLD;
+
+		if (button == SDL_CONTROLLER_BUTTON_B)
+		{
+			/* (something may have been put on here) */
+			shop_show(all, now.store_kind, "");
+			now.screen = STORE;
+			now.row = now.chosen < all->shown_count ? now.chosen : 0;
+			now.chosen = 0;
+		}
+		else if (button == SDL_CONTROLLER_BUTTON_A && here)
+		{
+			snprintf(path, sizeof(path), "%s\\default.xbe", now.store_folder);
+			if (file_exists(path))
+				start_xbe(path);
+			now.outcome = WENT_WRONG;
+			snprintf(now.notice, sizeof(now.notice), "its not there any more");
+		}
+		else if (can_get && ((button == SDL_CONTROLLER_BUTTON_A && !here) || (button == SDL_CONTROLLER_BUTTON_X && here && old)))
+			get_app();
+		else if (button == SDL_CONTROLLER_BUTTON_X && !here)
+		{
+			shopping_pick(1);
+			store_drive();
+		}
+		else if (button == SDL_CONTROLLER_BUTTON_DPAD_DOWN && (now.store_skip + 5) * 30 < (int)strlen(all->list[now.store_app].words))
+			now.store_skip += 4;
+		else if (button == SDL_CONTROLLER_BUTTON_DPAD_UP)
+			now.store_skip = now.store_skip > 4 ? now.store_skip - 4 : 0;
+		return;
+	}
+	switch (button)
+	{
+	case SDL_CONTROLLER_BUTTON_DPAD_UP: if (rows) now.row = (row + rows - 1) % rows; break;
+	case SDL_CONTROLLER_BUTTON_DPAD_DOWN: if (rows) now.row = (row + 1) % rows; break;
+	case SDL_CONTROLLER_BUTTON_DPAD_LEFT:
+	case SDL_CONTROLLER_BUTTON_DPAD_RIGHT:
+		if (!rows)
+			break;
+		for (letter_there = store_letter(row); row >= 0 && row < rows && store_letter(row) == letter_there; row += way)
+			;
+		row = row < 0 ? rows - 1 : row >= rows ? 0 : row;
+		while (way < 0 && row && store_letter(row - 1) == store_letter(row))
+			row--;
+		now.row = row;
+		break;
+	case SDL_CONTROLLER_BUTTON_X:
+		if (!all)
+			break;
+		now.store_kind = now.store_kind == -2 ? -1 : now.store_kind + 1 < all->kinds ? now.store_kind + 1 : -2;
+		now.row = 0;
+		shop_show(all, now.store_kind, "");
+		break;
+	case SDL_CONTROLLER_BUTTON_A: if (rows) open_app(); break;
+	case SDL_CONTROLLER_BUTTON_B:
+		now.screen = GAMES;
+		now.row = now.chosen = 0;
+		count_room(1);
+		break;
+	}
+}
+
 static void press_account(int button)
 {
 	const harbor_state *link = &now.link.harbor;
@@ -1235,6 +1385,11 @@ static void press(int button)
 	if (now.screen == ACCOUNT && button != SDL_CONTROLLER_BUTTON_BACK)
 	{
 		press_account(button);
+		return;
+	}
+	if ((now.screen == STORE || now.screen == STORE_APP) && button != SDL_CONTROLLER_BUTTON_BACK)
+	{
+		press_store(button);
 		return;
 	}
 	if (now.screen == NEWS && button != SDL_CONTROLLER_BUTTON_BACK)
@@ -1267,6 +1422,13 @@ static void press(int button)
 	{
 	case SDL_CONTROLLER_BUTTON_DPAD_UP: if (rows) now.row = (now.row + rows - 1) % rows; break;
 	case SDL_CONTROLLER_BUTTON_DPAD_DOWN: if (rows) now.row = (now.row + 1) % rows; break;
+	case SDL_CONTROLLER_BUTTON_DPAD_RIGHT:
+		if (now.screen == GAMES)
+		{
+			open_store();
+			return;
+		}
+		break;
 	case SDL_CONTROLLER_BUTTON_BACK: running = 0; break;
 	case SDL_CONTROLLER_BUTTON_X:
 		if (now.screen == GAMES)
@@ -1344,7 +1506,7 @@ static void scroll(void)
 	static DWORD since, last;
 	static int way;
 	int rows = now.screen == GAMES ? now.found : now.screen == PATCH_LIST ? now.patch_games : now.screen == PATCHES ? sheet.rows
-		: now.screen == PICK ? got.count + 1 : now.screen == BROWSE ? now.places->rows + (now.places->path[0] != 0) : 0;
+		: now.screen == STORE ? (shopping.all ? shopping.all->shown_count : 0) : now.screen == PICK ? got.count + 1 : now.screen == BROWSE ? now.places->rows + (now.places->path[0] != 0) : 0;
 	int left = pad && SDL_GameControllerGetAxis(pad, SDL_CONTROLLER_AXIS_TRIGGERLEFT) > TRIGGER;
 	int right = pad && SDL_GameControllerGetAxis(pad, SDL_CONTROLLER_AXIS_TRIGGERRIGHT) > TRIGGER;
 	DWORD time = GetTickCount();

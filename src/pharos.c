@@ -34,6 +34,12 @@ static const char keys[KEY_SETS][KEYS_WIDE * KEYS_HIGH + 1] =
 char pharos_key(int set, int key) { return keys[set][key]; }
 
 static const pharos_view *v;
+int pharos_more;
+
+/* words on the clay, or on the wall when there is one */
+#define WORDS (v->wall ? FOAM : dress.clay_words)
+#define WORDS_RED (v->wall ? AMBER : dress.clay_red)
+#define WORDS_QUIET (v->wall ? QUIET : dress.clay_quiet)
 
 /* ---------- the pot it is all painted on */
 
@@ -73,7 +79,7 @@ static void put(const sprite *one, int left, int top)
 }
 
 /* the shelf whose things are around everything now */
-static int shelf_now(void) { return v->inside ? SHELF_KIND + KIND_EMULATOR : v->menu || v->files ? SHELF_KIND + KIND_APP : v->shelf; }
+static int shelf_now(void) { return v->inside ? SHELF_KIND + KIND_EMULATOR : v->menu || v->files || v->store ? SHELF_KIND + KIND_APP : v->shelf; }
 
 /* a skin has its own picture behind it all */
 static const sprite *back(void)
@@ -89,9 +95,42 @@ static void foot(float phase)
 	border(dress.borders[shelf_now()], 0, WIDTH, BOTTOM - 1, 10, phase, mix(BAND, AMBER, 0.8f));
 }
 
+void pharos_wall(const uint32_t *small, uint32_t *out)
+{
+	int line[BACK_WIDE][3], x, y, i, j;
+
+	for (y = 0; y < HEIGHT; y++)
+	{
+		int at = (y * 2 + 1) * BACK_HIGH * 128 / HEIGHT - 128, top = at < 0 ? 0 : at >> 8, part = at < 0 ? 0 : at & 255;
+		const uint32_t *one = small + top * BACK_WIDE, *two = top + 1 < BACK_HIGH ? one + BACK_WIDE : one;
+
+		for (i = 0; i < BACK_WIDE; i++)
+			for (j = 0; j < 3; j++)
+				line[i][j] = (int)(one[i] >> j * 8 & 255) * (256 - part) + (int)(two[i] >> j * 8 & 255) * part;
+		for (x = 0; x < WIDTH; x++)
+		{
+			int from = (x * 2 + 1) * BACK_WIDE * 128 / WIDTH - 128, left = from < 0 ? 0 : from >> 8, rest = from < 0 ? 0 : from & 255;
+			int right = left + 1 < BACK_WIDE ? left + 1 : left;
+			/* (a third of the light: letters have to be read on it) */
+			uint32_t dot = 0;
+
+			for (j = 0; j < 3; j++)
+				dot |= (uint32_t)((line[left][j] * (256 - rest) + line[right][j] * rest) / 256 * 88 >> 16) << j * 8;
+			out[y * WIDTH + x] = dot;
+		}
+	}
+}
+
 static void grounds(uint32_t now)
 {
 	int x;
+
+	if (v->wall)
+	{
+		memcpy(canvas, v->wall, sizeof(canvas));
+		foot(0);
+		return;
+	}
 
 	if (back())
 	{
@@ -129,6 +168,55 @@ static void light_up(int top, int bottom)
 		rectangle(LEFT - 10, top, LIST + 8, bottom, AMBER);
 }
 
+/* how many of these letters go on a line of this width, without cutting a word. 0: not even one word */
+static int fits_on(int width, int face, const char *words)
+{
+	char line[160];
+	int fits = 0, i;
+
+	for (i = 1; i < (int)sizeof(line) - 4; i++)
+	{
+		if (words[i] && words[i] != ' ')
+			continue;
+		snprintf(line, sizeof(line), "%.*s", i, words);
+		if (text_width(face, line) > width)
+			break;
+		fits = i;
+		if (!words[i])
+			break;
+	}
+	return fits;
+}
+
+/* a long text from line skip on, n it says if there is more behind it. It never goes past the end */
+static void story(int x, int y, int width, int most, int skip, uint32_t color, const char *words)
+{
+	char line[160];
+	const char *at;
+	int count = 0, i, fits;
+
+	for (at = words; *at; count++)
+	{
+		fits = fits_on(width, FACE_TEXT, at);
+		at += fits ? fits : (int)strcspn(at, " ");
+		at += strspn(at, " ");
+	}
+	skip = skip > count - most ? count - most : skip;
+	skip = skip < 0 ? 0 : skip;
+	for (at = words, i = 0; *at && i < skip + most; i++)
+	{
+		fits = fits_on(width, FACE_TEXT, at);
+		if (!fits)
+			fits = (int)strcspn(at, " ");
+		snprintf(line, sizeof(line), "%.*s", fits, at);
+		if (i >= skip)
+			text_fit(x, y + (i - skip) * 21, width, FACE_TEXT, 3, color, line);
+		at += fits;
+		at += strspn(at, " ");
+	}
+	pharos_more = count > skip + most;
+}
+
 /* words on lines of this width, most of them at most. How many lines it took */
 static int paragraph(int x, int y, int width, int high, int most, int face, uint32_t color, const char *words)
 {
@@ -137,19 +225,8 @@ static int paragraph(int x, int y, int width, int high, int most, int face, uint
 
 	while (*words && lines < most)
 	{
-		int fits = 0, i;
+		int fits = fits_on(width, face, words);
 
-		for (i = 1; i < (int)sizeof(line) - 4; i++)
-		{
-			if (words[i] && words[i] != ' ')
-				continue;
-			snprintf(line, sizeof(line), "%.*s", i, words);
-			if (text_width(face, line) > width)
-				break;
-			fits = i;
-			if (!words[i])
-				break;
-		}
 		/* one long word, or the last line that has more behind it */
 		if (!fits || (lines == most - 1 && words[fits]))
 		{
@@ -225,13 +302,28 @@ static void list_rows(void)
 	for (i = 0; i < rows && first + i < all->shown_count; i++)
 	{
 		const program *one = &all->list[all->shown[first + i]];
-		int y = ROW_TOP + i * ROW_HIGH, picked = first + i == v->row;
+		int y = ROW_TOP + i * ROW_HIGH, picked = first + i == v->row, year = 0, rating = 0, right = LIST - 7;
+		char line[16];
 
 		if (picked)
 			light_up(y - 2, y + ROW_HIGH - 2);
 		if (one->favourite)
 			disc(LEFT - 1, y + 11, 3.5f, picked ? HANDS : FOAM);
-		text_fit(LEFT + 9, y + 17, LIST - LEFT - 16, FACE_ROW, 4, picked ? INK : FOAM, one->name);
+		if (v->fact)
+			v->fact(one, &year, &rating);
+		if (rating)
+		{
+			snprintf(line, sizeof(line), rating == 100 ? "10" : "%d.%d", rating / 10, rating % 10);
+			text_right(right, y + 17, FACE_STATE, picked ? INK : AMBER, line);
+			right -= 32;
+		}
+		if (year)
+		{
+			snprintf(line, sizeof(line), "%d", year);
+			text_right(right, y + 17, FACE_STATE, picked ? INK : QUIET, line);
+			right -= 40;
+		}
+		text_fit(LEFT + 9, y + 17, right - LEFT - 9, FACE_ROW, 4, picked ? INK : FOAM, one->name);
 	}
 	/* where in the list this is */
 	if (all->shown_count > rows)
@@ -280,13 +372,33 @@ static void picture(uint32_t now)
 		since = now;
 	}
 	ease(since, now, 900, &grown);
-	if (dress.vine)
+	if (dress.vine && !v->wall)
 		window(x, y, x + v->art_wide, y + v->art_high, grown, INK);
 	rectangle(x - 3, y - 3, x + v->art_wide + 3, y + v->art_high + 3, INK);
 	for (i = 0; i < v->art_high; i++)
 		memcpy(&canvas[y + i][x], v->art + i * v->art_wide, v->art_wide * 4);
-	if (dress.frame.pixels)
+	if (dress.frame.pixels && !v->wall)
 		put(&dress.frame, SIDE + (ART_WIDE - dress.frame.wide) / 2, 40 + (ART_HIGH - dress.frame.high) / 2);
+}
+
+/* ten of them, n the part of the last one in a color between */
+static void stars(int x, int y, int rating)
+{
+	uint32_t dim = mix(v->wall ? FOAM : INK, v->wall ? 0 : INSET, 0.7f);
+	int i, j;
+
+	for (i = 0; i < 10; i++, x += 15)
+	{
+		int part = rating - i * 10;
+
+		for (j = 0; j < 10; j++)
+		{
+			float far = j & 1 ? 2.9f : 7, turn = j * 0.6283185f;
+
+			shape_point(x + 7 + far * sinf(turn), y - far * cosf(turn));
+		}
+		shape_fill(part >= 10 ? WORDS_RED : part <= 0 ? dim : mix(dim, WORDS_RED, part / 10.0f));
+	}
 }
 
 static void side(uint32_t now)
@@ -296,15 +408,22 @@ static void side(uint32_t now)
 	int y = 352;
 
 	picture(now);
-	y += 20 * paragraph(SIDE, y, RIGHT - SIDE, 20, 2, FACE_TEXT, dress.clay_words, v->it.title[0] ? v->it.title : one->name);
+	y += 20 * paragraph(SIDE, y, RIGHT - SIDE, 20, v->it.rating ? 1 : 2, FACE_TEXT, WORDS, v->it.title[0] ? v->it.title : one->name);
+	if (v->it.rating)
+	{
+		stars(SIDE, y - 5, v->it.rating);
+		if (v->it.age[0])
+			text_right(RIGHT, y, FACE_STATE, WORDS, v->it.age);
+		y += 20;
+	}
 	snprintf(line, sizeof(line), "%s%s%s", v->it.year, v->it.year[0] && v->it.genre[0] ? "  " : "", v->it.genre);
 	if (line[0])
 	{
-		text_fit(SIDE, y, RIGHT - SIDE, FACE_QUIET, 2, dress.clay_red, line);
+		text_fit(SIDE, y, RIGHT - SIDE, FACE_QUIET, 2, WORDS_RED, line);
 		y += 18;
 	}
 	if (y < 414)
-		text_fit(SIDE, y, RIGHT - SIDE, FACE_QUIET, 2, dress.clay_quiet, v->it.maker[0] ? v->it.maker : one->folder);
+		text_fit(SIDE, y, RIGHT - SIDE, FACE_QUIET, 2, WORDS_QUIET, v->it.maker[0] ? v->it.maker : one->folder);
 }
 
 static void letters(void)
@@ -326,6 +445,61 @@ static void letters(void)
 	}
 }
 
+/* what there is to say about it: its box on the left, the words next to it. READ_FACTS: a table of the rest */
+static void synopsis(void)
+{
+	enum { AT = 272, WIDE = 320 };
+	const about *it = &v->it;
+	const program *one = &v->all->list[v->all->shown[v->row]];
+	const struct { const char *name, *words; } facts[] = { { "genre", it->genre }, { "made by", it->maker }, { "sold by", it->seller },
+		{ "came out", it->date[0] ? it->date : it->year }, { "made for", it->platform }, { "in it", it->features }, { "online", it->online }, { "rated for", it->age_why } };
+	int x = START + (ART_WIDE - v->art_wide) / 2, y = 44 + (ART_HIGH - v->art_high) / 2, i;
+	char line[80];
+
+	if (v->art_wide)
+	{
+		rectangle(x - 3, y - 3, x + v->art_wide + 3, y + v->art_high + 3, INK);
+		for (i = 0; i < v->art_high; i++)
+			memcpy(&canvas[y + i][x], v->art + i * v->art_wide, v->art_wide * 4);
+	}
+	else
+		pot(dress.pots[one->kind], START + ART_WIDE / 2, 300, 210, INK, INSET);
+	y = 64 + 26 * (paragraph(AT, 64, WIDE, 26, 2, FACE_NAME_2, WORDS, it->title[0] ? it->title : one->name) - 1) + 24;
+	i = it->age[0] ? snprintf(line, sizeof(line), "rated %s    ", it->age) : 0;
+	i += it->year[0] ? snprintf(line + i, sizeof(line) - i, "%s    ", it->year) : 0;
+	if (it->title_id)
+		i += snprintf(line + i, sizeof(line) - i, "id %08X", (unsigned)it->title_id);
+	if (i)
+	{
+		line[i] = 0;
+		text_fit(AT, y, WIDE, FACE_TEXT, 3, WORDS_QUIET, line);
+		y += 24;
+	}
+	if (it->rating)
+	{
+		stars(AT, y - 5, it->rating);
+		snprintf(line, sizeof(line), "%d.%d", it->rating / 10, it->rating % 10);
+		text(AT + 160, y, FACE_ACTION, WORDS_RED, line);
+		y += 26;
+	}
+	if (v->reading == READ_STORY)
+	{
+		story(AT, y, WIDE, (404 - y) / 21 + 1, v->skip, WORDS, it->words[0] ? it->words : "nobody wrote anything about this one");
+		/* (under the box: the same as on the list) */
+		text_fit(START, 356, ART_WIDE, FACE_TEXT, 3, WORDS_RED, it->genre);
+		text_fit(START, 376, ART_WIDE, FACE_QUIET, 2, WORDS, it->maker);
+		if (strcmp(it->seller, it->maker))
+			text_fit(START, 394, ART_WIDE, FACE_QUIET, 2, WORDS_QUIET, it->seller);
+		return;
+	}
+	for (i = 0; i < (int)(sizeof(facts) / sizeof(facts[0])) && y < 408; i++)
+		if (facts[i].words[0])
+		{
+			text(AT, y, FACE_QUIET, WORDS_RED, facts[i].name);
+			y += 20 * paragraph(AT + 76, y, WIDE - 76, 20, y < 370 ? 3 : 1, FACE_TEXT, WORDS, facts[i].words) + 4;
+		}
+}
+
 /* one picture over the whole screen, with what it is under it */
 static void gallery(uint32_t now)
 {
@@ -338,7 +512,7 @@ static void gallery(uint32_t now)
 	static uint32_t since;
 	float grown;
 
-	if (!back())
+	if (!back() && !v->wall)
 		clay(now, 0, 0, WIDTH, BOTTOM);
 	if (last_page != v->page || last != v->big)
 		since = now;
@@ -346,24 +520,25 @@ static void gallery(uint32_t now)
 	ease(since, now, 1100, &grown);
 	if (v->big_wide)
 	{
-		if (dress.vine)
+		if (dress.vine && !v->wall)
 			window(x, y, x + v->big_wide, y + v->big_high, grown, INK);
 		rectangle(x - 3, y - 3, x + v->big_wide + 3, y + v->big_high + 3, INK);
 	}
 	for (i = 0; i < v->big_high && v->big_wide; i++)
 		memcpy(&canvas[y + i][x], v->big + i * v->big_wide, v->big_wide * 4);
 	if (v->reading)
-		paragraph(START, 60, END - START, 24, 13, FACE_TEXT, dress.clay_words, v->it.words);
+		synopsis();
 	if (!v->pages)
 		{
 		pot(dress.pots[one->kind], WIDTH / 2, 330, one->kind == KIND_EMULATOR ? 160 : 260, INK, INSET);
-		text(START, 380, FACE_TITLE, dress.clay_words, "no pictures of this one");
+		text(START, 380, FACE_TITLE, WORDS, "no pictures of this one");
 	}
-	text_fit(START, 414, 330, FACE_TEXT, 3, dress.clay_words, v->it.title[0] ? v->it.title : one->name);
+	if (!v->reading)
+		text_fit(START, 414, 330, FACE_TEXT, 3, WORDS, v->it.title[0] ? v->it.title : one->name);
 	if (v->pages)
 	{
 		snprintf(line, sizeof(line), "%s   %d of %d", v->caption, v->page + 1, v->pages);
-		text_right(END, 414, FACE_TEXT, dress.clay_red, line);
+		text_right(END, v->reading ? 32 : 414, v->reading ? FACE_QUIET : FACE_TEXT, v->reading ? WORDS_QUIET : WORDS_RED, line);
 	}
 }
 
@@ -597,6 +772,108 @@ static void console(void)
 	text_fit(SIDE, 414, RIGHT - SIDE, FACE_QUIET, 2, dress.clay_quiet, line);
 }
 
+/* ---------- the store */
+
+static void version_words(char *line, int size)
+{
+	const shop_version *one = v->store_one;
+	char part[24];
+
+	bytes_words(part, sizeof(part), one->size);
+	snprintf(line, size, "%s%s%s%s%s", one->version, one->date[0] ? "   " : "", one->date, one->size ? "   " : "", one->size ? part : "");
+}
+
+static void store(uint32_t now)
+{
+	const shop *all = v->store;
+	const shop_app *one;
+	int i, first = top_row(v->store_row, all->shown_count, PHAROS_ROWS);
+	char line[60];
+
+	snprintf(line, sizeof(line), "%d", all->shown_count);
+	title(v->store_title, line);
+	if (!all->shown_count)
+	{
+		text(LEFT, 170, FACE_TITLE, FOAM, "nothing here");
+		paragraph(LEFT, 198, LIST - LEFT - 10, 22, 3, FACE_TEXT, QUIET, "X goes to another kind, BLACK searches");
+		return;
+	}
+	for (i = 0; i < PHAROS_ROWS && first + i < all->shown_count; i++)
+	{
+		one = &all->list[all->shown[first + i]];
+		line_at(i, one->name, one->here == SHOP_OLD ? "new one" : one->here ? "in" : 0, first + i == v->store_row, 0);
+	}
+	if (v->doing)
+	{
+		doing(now);
+		return;
+	}
+	one = &all->list[all->shown[v->store_row]];
+	text_fit(SIDE, 60, RIGHT - SIDE, FACE_TITLE, 1, dress.clay_words, one->name);
+	text_fit(SIDE, 82, RIGHT - SIDE, FACE_TEXT, 3, dress.clay_red, one->maker);
+	border(BORDER_MEANDER, SIDE, RIGHT, 92, 10, 0, INK);
+	paragraph(SIDE, 126, RIGHT - SIDE, 20, 14, FACE_TEXT, dress.clay_words, one->words);
+	text_fit(SIDE, 414, RIGHT - SIDE, FACE_QUIET, 2, dress.clay_quiet, all->kind[one->kind]);
+}
+
+/* the one that is picked, over the whole screen */
+static void store_page(uint32_t now)
+{
+	enum { AT = 272, WIDE = 320 };
+	const shop_app *app = &v->store->list[v->store->shown[v->store_row]];
+	const shop_version *one = v->store_one;
+	int x = START + (ART_WIDE - v->big_wide) / 2, i, y;
+	char line[200];
+
+	if (!back())
+		clay(now, 0, 0, WIDTH, BOTTOM);
+	if (v->big_wide)
+	{
+		rectangle(x - 3, 41, x + v->big_wide + 3, 47 + v->big_high, INK);
+		for (i = 0; i < v->big_high; i++)
+			memcpy(&canvas[44 + i][x], v->big + i * v->big_wide, v->big_wide * 4);
+	}
+	else
+		pot(dress.pots[KIND_HOMEBREW], START + ART_WIDE / 2, 250, 190, INK, INSET);
+	y = 64 + 26 * (paragraph(AT, 64, WIDE, 26, 2, FACE_NAME_2, dress.clay_words, app->name) - 1) + 24;
+	version_words(line, sizeof(line));
+	text_fit(AT, y, WIDE, FACE_TEXT, 3, dress.clay_red, line);
+	y += 26;
+	story(AT, y, WIDE, (404 - y) / 21 + 1, v->skip, dress.clay_words, app->words);
+	y = 352;
+	text_fit(START, y, ART_WIDE, FACE_TEXT, 3, dress.clay_words, app->maker);
+	if (one->refuse[0])
+		paragraph(START, y + 20, ART_WIDE, 18, 3, FACE_QUIET, dress.clay_red, one->refuse);
+	else if (v->store_folder[0])
+	{
+		text_fit(START, y + 20, ART_WIDE, FACE_TEXT, 3, dress.clay_red, app->here == SHOP_OLD ? "this one is newer" : "its on here");
+		text_fit(START, y + 40, ART_WIDE, FACE_QUIET, 2, dress.clay_quiet, v->store_folder);
+	}
+	else
+	{
+		snprintf(line, sizeof(line), "goes on %s", v->store_drive);
+		text_fit(START, y + 20, ART_WIDE, FACE_TEXT, 3, dress.clay_red, line);
+		if (one->needs[0])
+		{
+			snprintf(line, sizeof(line), "needs ur own %s", one->needs);
+			paragraph(START, y + 40, ART_WIDE, 18, 2, FACE_QUIET, dress.clay_words, line);
+		}
+	}
+	if (!v->doing)
+		return;
+	rectangle(100, 150, 540, 310, INK);
+	rectangle(104, 154, 536, 306, INSET);
+	border(BORDER_MEANDER, 116, 524, 164, 10, 0, INK);
+	text_fit(124, 212, 392, FACE_TITLE, 1, dress.clay_words, v->doing);
+	paragraph(124, 238, 392, 20, 1, FACE_TEXT, dress.clay_words, v->doing_what);
+	bar(124, 262, 392, v->doing_percent >= 0 ? (unsigned)v->doing_percent : now / 20 % 100, 100);
+	if (v->doing_percent >= 0)
+	{
+		snprintf(line, sizeof(line), "%d%%", v->doing_percent);
+		text_right(516, 292, FACE_TEXT, dress.clay_red, line);
+	}
+}
+
 static void typed(void)
 {
 	char line[INPUT_SIZE + 2];
@@ -648,7 +925,7 @@ void pharos_dress(void) { wordmark_make("pharos", 0.27f); }
 
 void pharos_draw(const pharos_view *what, uint32_t now)
 {
-	static const button normal[] = { { "A", "start" }, { "BACK", "mods" }, { "Y", "art" }, { "X", "fave" }, { "BLACK", "search" }, { "START", "more" } };
+	static const button normal[] = { { "A", "start" }, { "BACK", "mods" }, { "Y", "info" }, { "X", "fave" }, { "BLACK", "search" }, { "START", "more" } };
 	static const button emulator[] = { { "A", "open" }, { "Y", "art" }, { "X", "fave" }, { "BLACK", "search" }, { "WHITE", "letter" }, { "START", "more" } };
 	static const button inside[] = { { "A", "play" }, { "Y", "art" }, { "X", "fave" }, { "BLACK", "search" }, { "START", "emulator" }, { "B", "back" } };
 	static const button typing[] = { { "A", "type" }, { "X", "delete" }, { "Y", "Aa#" }, { "START", "done" }, { "B", "back" } };
@@ -656,6 +933,7 @@ void pharos_draw(const pharos_view *what, uint32_t now)
 	static const button stop[] = { { "B", "stop" } };
 
 	v = what;
+	pharos_more = 0;
 	if (v->saver)
 	{
 		text_rows(0, HEIGHT);
@@ -668,6 +946,32 @@ void pharos_draw(const pharos_view *what, uint32_t now)
 	{
 		looking(now);
 		buttons(stop, v->can_stop);
+		return;
+	}
+	if (v->store)
+	{
+		static const button pick[] = { { "A", "open" }, { "X", "other kind" }, { "BLACK", "search" }, { "WHITE", "letter" }, { "B", "back" } };
+		static const button get[] = { { "A", "get it" }, { "X", "other drive" }, { "B", "back" } };
+		static const button have[] = { { "A", "start it" }, { "B", "back" }, { "X", "get the new one" } };
+
+		if (v->store_page)
+			store_page(now);
+		else
+			store(now);
+		if (v->typing)
+			typed();
+		if (v->notice[0])
+			text(START, 456, FACE_TEXT, AMBER, v->notice);
+		else if (v->doing)
+			buttons(stop, v->doing_stop);
+		else if (v->typing)
+			buttons(typing, 4);
+		else if (!v->store_page)
+			buttons(v->store->shown_count ? pick : pick + 1, v->store->shown_count ? 5 : 4);
+		else if (v->store_folder[0])
+			buttons(have, !v->store_one->refuse[0] && v->store->list[v->store->shown[v->store_row]].here == SHOP_OLD ? 3 : 2);
+		else
+			buttons(v->store_one->refuse[0] ? get + 2 : get, v->store_one->refuse[0] ? 1 : 3);
 		return;
 	}
 	if (v->menu || v->files)
@@ -703,10 +1007,10 @@ void pharos_draw(const pharos_view *what, uint32_t now)
 	}
 	if (v->gallery && v->all->shown_count)
 	{
-		static const button look[] = { { "A", "start" }, { "X", "fave" }, { "B", "back" } };
+		static const button look[] = { { "A", "start" }, { "X", "fave" }, { "B", "back" }, { "", "left n right: more" }, { "", "down: read on" } };
 
 		gallery(now);
-		buttons(look, 3);
+		buttons(look, v->reading == READ_STORY && pharos_more ? 5 : v->pages > 1 ? 4 : 3);
 		return;
 	}
 	header();

@@ -11,10 +11,13 @@ everything that is on the drives. Drawn from a description, like screens.h. */
 #include "about.h"
 #include "library.h"
 #include "manager.h"
+#include "shop.h"
 #include "skin.h"
 
 enum { PHAROS_ROWS = 11, MENU_ROWS = 10, KEYS_WIDE = 10, KEYS_HIGH = 4, KEY_SETS = 3, SEARCH_SIZE = 24, INPUT_SIZE = 43, ART_WIDE = 200, ART_HIGH = 283,
-	BIG_WIDE = 560, BIG_HIGH = 350 };
+	BIG_WIDE = 560, BIG_HIGH = 350, BACK_WIDE = 80, BACK_HIGH = 60 };
+/* a page of the gallery that is no picture */
+enum { READ_NOTHING, READ_STORY, READ_FACTS };
 
 /* one line of a menu. state: what it is set to, 0 for nothing. why: a few words about it */
 typedef struct { const char *name, *state, *why; } pharos_row;
@@ -33,10 +36,15 @@ typedef struct
 	int ready, art_wide, art_high;		/* 0: there is no picture */
 	const uint32_t *art;
 	about it;
+	/* its fan art, out of focus n dark, behind everything: made by pharos_wall. 0: the clay */
+	const uint32_t *wall;
+	/* year n rating of any in the list, 0 for what is not known. 0: the list only has names */
+	void (*fact)(const program *one, int *year, int *rating);
 	/* all the pictures of the picked one, one at a time */
 	int gallery, page, pages, big_wide, big_high;	/* 0 wide: still coming */
 	const uint32_t *big;
-	int reading;				/* this page is its words */
+	int reading;				/* this page is its words: READ_ */
+	int skip;				/* so many lines of them are read */
 	const char *caption;
 	/* a menu on the glaze, n on the clay how the console is */
 	const pharos_row *menu;			/* 0: none */
@@ -45,6 +53,11 @@ typedef struct
 	/* the files. waiting: what was taken to be put down somewhere */
 	const manager *files;			/* 0: not looking at them */
 	int waiting, waiting_move;
+	/* the store: its list, or with store_page the one that is picked. store_folder: where that one is on here */
+	const shop *store;			/* 0: not looking at it */
+	const char *store_title, *store_folder, *store_drive;
+	int store_row, store_page;
+	const shop_version *store_one;
 	const work *job;			/* 0 when nothing is copied or so */
 	const char *doing, *doing_what;	/* the mods: 0 when they are not busy */
 	int doing_percent, doing_stop;	/* -1: no idea how far. stop: B does that */
@@ -69,6 +82,10 @@ typedef struct
 } pharos_view;
 
 void pharos_draw(const pharos_view *what, uint32_t now);
+/* 1 after a picture with words on it that go on: skip can go up */
+extern int pharos_more;
+/* a picture of BACK_WIDE x BACK_HIGH as the wall behind it all, out is WIDTH x HEIGHT */
+void pharos_wall(const uint32_t *small, uint32_t *out);
 
 /* what a key of the search types, 8 for the one that takes the last one away */
 char pharos_key(int set, int key);

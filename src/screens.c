@@ -194,6 +194,8 @@ static void finish(const button *list, int count)
 {
 	wordmark(40, 26);
 	text_right(330, 122, FACE_KEY, AMBER, v->version);
+	if (v->screen == GAMES)
+		text(LEFT, 122, FACE_QUIET, AMBER, "right: the store");
 	buttons(list, count);
 	scroller();
 }
@@ -1082,6 +1084,140 @@ static void draw_stock(void)
 		finish(v->outcome == WENT_WRONG ? both : put, v->outcome == WENT_WRONG ? 3 : 2);
 }
 
+/* ---------- the store */
+
+/* words on as many lines as it takes: most of them from line skip on are drawn. How many there are */
+static int paragraph(int y, int most, int skip, uint32_t color, const char *words)
+{
+	char line[100];
+	int count = 0, size, end, i;
+
+	while (*(words += strspn(words, " ")))
+	{
+		size = (int)strlen(words);
+		size = size > (int)sizeof(line) - 1 ? (int)sizeof(line) - 1 : size;
+		for (end = 0, i = 1; i <= size; i++)
+			if (!words[i] || words[i] == ' ')
+			{
+				snprintf(line, sizeof(line), "%.*s", i, words);
+				if (text_width(FACE_TEXT, line) > ROOM)
+					break;
+				end = i;
+			}
+		/* (one word that is longer than a line, like a link) */
+		for (; !end && size > 1; size--)
+		{
+			snprintf(line, sizeof(line), "%.*s", size, words);
+			if (text_width(FACE_TEXT, line) <= ROOM)
+				end = size;
+		}
+		end = end ? end : 1;
+		snprintf(line, sizeof(line), "%.*s", end, words);
+		if (count >= skip && count < skip + most)
+			text(LEFT, y + (count - skip) * 21, FACE_TEXT, color, line);
+		words += end;
+		count++;
+	}
+	return count;
+}
+
+static const char *store_kind(void)
+{
+	return v->store_kind == -1 ? "everything" : v->store_kind == -2 ? "on this xbox" : v->store->kind[v->store_kind];
+}
+
+static void store_row(int row, int y, uint32_t color, uint32_t mark)
+{
+	const shop_app *one = &v->store->list[v->store->shown[row]];
+
+	text_fit(LEFT, y, ROOM - (one->here == SHOP_OLD ? 74 : one->here ? 30 : 0), FACE_ROW, 4, color, one->name);
+	if (one->here)
+		text_right(MENU, y, FACE_STATE, mark, one->here == SHOP_OLD ? "new one" : "in");
+}
+
+static void draw_store(void)
+{
+	static const button list[] = { { "A", "open" }, { "B", "back" }, { "X", "other kind" } };
+	const proteus *shape = him(WATER);
+	const shop_app *one;
+	char line[100];
+
+	picture(shape, -4, 2, 0, 0);
+	if (!v->store || !v->store->shown_count)
+	{
+		beard(shape);
+		text(LEFT, 176, FACE_BIG, AMBER, v->store ? "nothing here" : "no store right now");
+		sentence(206, v->store ? "u got nothing from the store yet" : v->notice);
+		finish(list + 1, v->store ? 2 : 1);
+		return;
+	}
+	draw_rows(v->store->shown_count, STORE, shape, store_row);
+	one = &v->store->list[v->store->shown[v->row < v->store->shown_count ? v->row : 0]];
+	rule(340);
+	snprintf(line, sizeof(line), "by %s", one->maker[0] ? one->maker : "somebody");
+	text_fit(LEFT, 364, ROOM, FACE_TEXT, 3, v->outcome ? AMBER : FOAM, v->outcome ? v->notice : line);
+	snprintf(line, sizeof(line), "%s, %d of %d. left n right: letters", store_kind(), v->row + 1, v->store->shown_count);
+	text_fit(LEFT, 387, ROOM, FACE_QUIET, 2, QUIET, line);
+	finish(list, 3);
+}
+
+static void draw_store_app(void)
+{
+	static const button get[] = { { "A", "get it" }, { "B", "back" }, { "X", "other drive" } };
+	static const button have[] = { { "A", "start it" }, { "B", "back" }, { "X", "get the new one" } };
+	static const button no[] = { { "B", "back" } };
+	enum { LINES = 5 };
+	const shop_app *app = &v->store->list[v->store_app];
+	const shop_version *one = v->store_one;
+	const proteus *shape = him(v->outcome == WENT_WELL ? MAN : v->outcome == WENT_WRONG ? WATER : LEOPARD);
+	char line[200];
+	int lines, size = (int)(one->size >> 20);
+
+	picture(shape, -4, 2, 0, 0);
+	beard(shape);
+	if (v->outcome == WENT_WELL)
+		hands(shape, 1, 8, -26);
+	text_fit(LEFT, 150, ROOM, FACE_NAME, 4, FOAM, app->name);
+	if (size)
+		snprintf(line, sizeof(line), "%s, %d MB, by %s", one->version, size, app->maker);
+	else
+		snprintf(line, sizeof(line), "%s, %d KB, by %s", one->version, (int)(one->size >> 10) + 1, app->maker);
+	text_fit(LEFT, 174, ROOM, FACE_TEXT, 3, AMBER, line);
+	lines = paragraph(202, one->needs[0] ? LINES : LINES + 1, v->store_skip, FOAM, app->words);
+	if (one->needs[0])
+	{
+		snprintf(line, sizeof(line), "needs ur own %s", one->needs);
+		text_fit(LEFT, 312, ROOM, FACE_QUIET, 2, AMBER, line);
+	}
+	if (lines > LINES + !one->needs[0])
+	{
+		snprintf(line, sizeof(line), v->store_skip + LINES + !one->needs[0] >= lines ? "up: read it again" : "down: read on");
+		text_right(MENU, 332, FACE_QUIET, QUIET, line);
+	}
+	rule(340);
+	if (v->outcome)
+		sentence(362, v->notice);
+	else if (one->refuse[0])
+		sentence(362, one->refuse);
+	else if (v->store_folder[0])
+	{
+		text_fit(LEFT, 362, ROOM, FACE_TEXT, 3, app->here == SHOP_OLD ? AMBER : FOAM, app->here == SHOP_OLD ? "its here, but this one is newer" : "its on here");
+		folder(384, v->store_folder, 1);
+	}
+	else
+	{
+		snprintf(line, sizeof(line), "goes on %s", v->store_drive);
+		text_fit(LEFT, 362, ROOM, FACE_TEXT, 3, FOAM, line);
+		text_fit(LEFT, 384, ROOM, FACE_QUIET, 2, QUIET, "any dashboard finds it there");
+	}
+	if (v->store_folder[0])
+		finish(have, one->refuse[0] || app->here != SHOP_OLD ? 2 : 3);
+	else if (one->refuse[0])
+		finish(no, 1);
+	else
+		finish(get, 3);
+}
+
 void screen_draw(const view *what, uint32_t now)
 {
 	static int made;
@@ -1112,5 +1248,7 @@ void screen_draw(const view *what, uint32_t now)
 	case BROWSE: draw_browse(); break;
 	case STOCK: draw_stock(); break;
 	case NEWS: draw_news(); break;
+	case STORE: draw_store(); break;
+	case STORE_APP: draw_store_app(); break;
 	}
 }
