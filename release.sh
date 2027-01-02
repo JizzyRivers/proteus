@@ -28,9 +28,9 @@ get bfdx/NOTICE.md 2a111389264008f4bce10df50e6d3799367d9c51ea5939b310e23a6d383c8
 get gddx/us.rcp 87af1b840b25cb2d842b464a3a6e91406aa09b9060ee63bee7b601b169c997ef "$gddx/releases/download/build-6/us.rcp"
 get gddx/recomp.ini e3d3e1d1d5b641ccb3787ba202f973178df91e56782bc820ae5ebb5246066258 "$gddx/releases/download/build-6/recomp.ini"
 get gddx/NOTICE.md 70d4d7fe81566f53988c20d99f6b939387ddcc656c5344b796d649f73f390a54 "$gddx/raw/build-6/NOTICE.md"
-get hldx/us.rcp 3abc4c22ab58f6d25a0378a198ae5ec819acb4b53be58f579f71f415bc3f9b63 "$hldx/releases/download/build-2/us.rcp"
-get hldx/recomp.ini 057d3367e62ef9775d18cc20e53ddb3e00d7692bae5b6adb059311b0f7441d15 "$hldx/releases/download/build-2/recomp.ini"
-get hldx/NOTICE.md ffb77183c12dd41bd52bb46bacea2bbcb977145359a08181f48788e407ff5e59 "$hldx/raw/build-2/NOTICE.md"
+get hldx/us.rcp 3576f344432eb4ab765f36d8e24d0d4b63089ac9517607831539dfb7f2c0b89b "$hldx/releases/download/build-3/us.rcp"
+get hldx/recomp.ini b75f2bbe8f95d46ade7fe010b4b5f67ea728b7ca6699bbbec6d659264b10bddb "$hldx/releases/download/build-3/recomp.ini"
+get hldx/NOTICE.md ffb77183c12dd41bd52bb46bacea2bbcb977145359a08181f48788e407ff5e59 "$hldx/raw/build-3/NOTICE.md"
 python3 - "$version" "$pharos" "$@" <<'PY'
 import hashlib
 import sys

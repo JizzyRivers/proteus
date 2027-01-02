@@ -11,7 +11,7 @@ thread of its own; main.c draws what it says here. Harbor has the other half (ha
 typedef struct linking_state
 {
 	harbor_state harbor;
-	char getting[60];		/* what it gets for an update: the folder of a recomp or "proteus 0.9.7", "" while it gets none */
+	char getting[60];		/* what it gets for an update: the folder of a recomp or "proteus 0.9.8", "" while it gets none */
 	int got;			/* how much of it, in percent: -1 if nobody knows */
 	char trouble[80];		/* why there is no network, "" while there is one or nobody has looked */
 } linking_state;

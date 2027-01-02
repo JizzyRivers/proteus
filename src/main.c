@@ -30,7 +30,7 @@ test/testgame on E:, so all of it can be tried without a real game. */
 #ifdef DEV
 #define VERSION "99"	/* (never gets itself a new one) */
 #else
-#define VERSION "0.9.7"
+#define VERSION "0.9.8"
 #endif
 
 /* what it found the last time (cannot be written on a disc: then it looks every time) */
